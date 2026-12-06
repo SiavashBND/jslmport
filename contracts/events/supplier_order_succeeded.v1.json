@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.platform.local/events/supplier_order_succeeded.v1.json",
+  "title": "SupplierOrderSucceeded v1",
+  "description": "Producer: provider-engine. Routing key: provider.supplier_order_succeeded.",
+  "x-routing-key": "provider.supplier_order_succeeded",
+  "x-producer": "provider-engine",
+  "x-consumers": [
+    "order"
+  ],
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "SupplierOrderSucceeded"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "provider-engine"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "supplier_order_id",
+        "order_id",
+        "provider_code",
+        "provider_reference",
+        "face_value",
+        "completed_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "supplier_order_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "order_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "provider_code": {
+          "type": "string"
+        },
+        "provider_reference": {
+          "type": "string"
+        },
+        "face_value": {
+          "$ref": "common.json#/$defs/money"
+        },
+        "cost": {
+          "$ref": "common.json#/$defs/money"
+        },
+        "completed_at": {
+          "$ref": "common.json#/$defs/timestamp"
+        }
+      }
+    }
+  }
+}

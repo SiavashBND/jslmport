@@ -1,0 +1,24 @@
+{
+  "event_id": "70ecb64d-00ff-497f-8e61-49f2486190a6",
+  "event_type": "OrderCompleted",
+  "event_version": 1,
+  "occurred_at": "2026-12-06T10:00:00Z",
+  "producer": "order-service",
+  "correlation_id": "00000000-0000-0000-0000-000000000002",
+  "trace_parent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "aggregate_id": "00000000-0000-0000-0000-000000000002",
+  "payload": {
+    "order_id": "00000000-0000-0000-0000-000000000002",
+    "order_no": "ORD-20261206-000123",
+    "user_id": "00000000-0000-0000-0000-000000000001",
+    "recipient_msisdn": "+93791234567",
+    "product_name_fa": "شارژ ۱۰۰ افغانی روشن",
+    "product_name_prs": "کریدت ۱۰۰ افغانی روشن",
+    "product_name_en": "Roshan 100 AFN airtime",
+    "pay_amount": {
+      "amount": 1250000,
+      "currency": "IRR"
+    },
+    "provider_reference": "MP-99123"
+  }
+}

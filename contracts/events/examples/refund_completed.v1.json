@@ -1,0 +1,23 @@
+{
+  "event_id": "93bc45d2-5faa-4e5c-9d78-c8a2f2e654d7",
+  "event_type": "RefundCompleted",
+  "event_version": 1,
+  "occurred_at": "2026-12-06T10:00:00Z",
+  "producer": "payment-service",
+  "correlation_id": "00000000-0000-0000-0000-000000000002",
+  "trace_parent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "aggregate_id": "00000000-0000-0000-0000-000000000007",
+  "payload": {
+    "refund_id": "00000000-0000-0000-0000-000000000007",
+    "refund_ref": "refund-o-1",
+    "payment_id": "00000000-0000-0000-0000-000000000005",
+    "order_id": "00000000-0000-0000-0000-000000000002",
+    "user_id": "00000000-0000-0000-0000-000000000001",
+    "amount": {
+      "amount": 1250000,
+      "currency": "IRR"
+    },
+    "gateway_reference": "MOCK-R-1",
+    "completed_at": "2026-12-06T10:05:00Z"
+  }
+}

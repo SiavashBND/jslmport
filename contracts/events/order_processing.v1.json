@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.platform.local/events/order_processing.v1.json",
+  "title": "OrderProcessing v1",
+  "description": "Producer: order-service. Routing key: order.order_processing.",
+  "x-routing-key": "order.order_processing",
+  "x-producer": "order-service",
+  "x-consumers": [
+    "notification"
+  ],
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "OrderProcessing"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "order-service"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "order_id",
+        "order_no",
+        "user_id",
+        "product_id",
+        "recipient_msisdn"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "order_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "order_no": {
+          "type": "string"
+        },
+        "user_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "product_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "recipient_msisdn": {
+          "$ref": "common.json#/$defs/msisdn"
+        }
+      }
+    }
+  }
+}

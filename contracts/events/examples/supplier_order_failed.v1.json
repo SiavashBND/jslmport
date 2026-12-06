@@ -1,0 +1,23 @@
+{
+  "event_id": "0edbedf2-cee6-4e9f-8147-551f9bc211cc",
+  "event_type": "SupplierOrderFailed",
+  "event_version": 1,
+  "occurred_at": "2026-12-06T10:00:00Z",
+  "producer": "provider-engine",
+  "correlation_id": "00000000-0000-0000-0000-000000000002",
+  "trace_parent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "aggregate_id": "00000000-0000-0000-0000-000000000006",
+  "payload": {
+    "supplier_order_id": "00000000-0000-0000-0000-000000000006",
+    "order_id": "00000000-0000-0000-0000-000000000002",
+    "error": {
+      "code": "OPERATOR_UNAVAILABLE",
+      "retryable": false
+    },
+    "providers_tried": [
+      "mock",
+      "mock2"
+    ],
+    "attempts": 4
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.platform.local/events/user_registered.v1.json",
+  "title": "UserRegistered v1",
+  "description": "Producer: identity-service. Routing key: identity.user_registered.",
+  "x-routing-key": "identity.user_registered",
+  "x-producer": "identity-service",
+  "x-consumers": [
+    "notification"
+  ],
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "UserRegistered"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "identity-service"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "user_id",
+        "phone",
+        "country_code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "user_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "phone": {
+          "$ref": "common.json#/$defs/msisdn"
+        },
+        "country_code": {
+          "type": "string",
+          "pattern": "^[A-Z]{2}$"
+        },
+        "language": {
+          "type": "string",
+          "enum": [
+            "fa",
+            "prs",
+            "en"
+          ]
+        }
+      }
+    }
+  }
+}

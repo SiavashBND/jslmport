@@ -1,0 +1,25 @@
+extends: ["spectral:oas"]
+rules:
+  # Every operation must be documented and versioned.
+  operation-description: warn
+  operation-operationId: error
+  operation-tags: error
+  info-contact: off
+  oas3-api-servers: error
+  # Paths must be versioned (/api/v1, /internal/v1) or well-known ops endpoints.
+  platform-versioned-paths:
+    description: Paths must start with /api/v1/, /internal/v1/, /.well-known/ or be /healthz|/readyz|/metrics.
+    severity: error
+    given: "$.paths[*]~"
+    then:
+      function: pattern
+      functionOptions:
+        match: "^(/api/v1/|/internal/v1/|/\\.well-known/|/healthz$|/readyz$|/metrics$)"
+  platform-snake-case-properties:
+    description: JSON properties must be snake_case.
+    severity: error
+    given: "$..properties[*]~"
+    then:
+      function: pattern
+      functionOptions:
+        match: "^[a-z][a-z0-9_]*$"

@@ -1,0 +1,363 @@
+openapi: 3.1.0
+info:
+  title: order-service
+  version: 1.0.0
+  description: |
+    Order lifecycle, price snapshot, state machine and the orchestration saga
+    (order ↔ payment ↔ provider-engine). Not an owner of money or accounting.
+
+    States: Created, AwaitingPayment, Paid, Processing, Completed, Cancelled,
+    PaymentFailed, SupplierFailed, RefundPending, Refunded. Any transition not
+    in the table of CLAUDE.md §2.4 returns 409 INVALID_TRANSITION.
+servers:
+  - url: http://localhost:8080
+    description: Gateway (dev)
+  - url: http://order-service:8104
+    description: Internal network
+tags:
+  - name: orders
+  - name: orders-internal
+  - name: ops
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/orders:
+    post:
+      operationId: createOrder
+      summary: Create an order from a quote
+      description: |
+        Consumes the quote (single use) and snapshots product and price.
+        Errors: 422 QUOTE_EXPIRED, 409 QUOTE_ALREADY_CONSUMED, 422 MSISDN_OPERATOR_MISMATCH.
+        Repeating with the same Idempotency-Key returns the same order.
+      tags: [orders]
+      parameters:
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: './components/common.yaml#/components/parameters/RequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quote_id, recipient_msisdn]
+              additionalProperties: false
+              properties:
+                quote_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+                recipient_msisdn: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+      responses:
+        '201':
+          description: Order created (status Created).
+          headers:
+            Idempotency-Replayed: { $ref: './components/common.yaml#/components/headers/Idempotency-Replayed' }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+    get:
+      operationId: listOrders
+      summary: List my orders
+      description: Newest first, cursor-paginated.
+      tags: [orders]
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/OrderStatus' }
+        - $ref: './components/common.yaml#/components/parameters/Cursor'
+        - $ref: './components/common.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Orders page.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './components/common.yaml#/components/schemas/PageInfo'
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+  /api/v1/orders/{id}:
+    get:
+      operationId: getOrder
+      summary: Get an order
+      description: Only the owner may read it.
+      tags: [orders]
+      parameters: [{ $ref: '#/components/parameters/OrderID' }]
+      responses:
+        '200':
+          description: Order.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /api/v1/orders/{id}/cancel:
+    post:
+      operationId: cancelOrder
+      summary: Cancel an order
+      description: Allowed only in Created or AwaitingPayment; otherwise 409 INVALID_TRANSITION.
+      tags: [orders]
+      parameters: [{ $ref: '#/components/parameters/OrderID' }]
+      responses:
+        '200':
+          description: Cancelled order.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+  /api/v1/orders/{id}/timeline:
+    get:
+      operationId: getOrderTimeline
+      summary: Order timeline
+      description: Status history plus linked payment and provider references.
+      tags: [orders]
+      parameters: [{ $ref: '#/components/parameters/OrderID' }]
+      responses:
+        '200':
+          description: Timeline.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Timeline' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /api/v1/orders/{id}/pay:
+    post:
+      operationId: payOrder
+      summary: Start payment
+      description: |
+        Creates a payment intent in payment-service (idempotent per order) and
+        moves the order to AwaitingPayment. The client redirects the user to redirect_url.
+        Payment success is decided only by server-side verification, never by the browser redirect.
+      tags: [orders]
+      parameters:
+        - $ref: '#/components/parameters/OrderID'
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                gateway: { type: string, description: Gateway code; default configured gateway., examples: [mock] }
+      responses:
+        '200':
+          description: Payment started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payment_id, redirect_url]
+                properties:
+                  payment_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+                  redirect_url: { type: string, format: uri }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+  /internal/v1/orders:
+    get:
+      operationId: listOrdersInternal
+      summary: List orders (admin)
+      description: Filter by status, user, stuck orders.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/OrderStatus' }
+        - name: user_id
+          in: query
+          schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        - name: stuck
+          in: query
+          description: Only orders in Processing for more than 10 minutes or in SupplierFailed.
+          schema: { type: boolean }
+        - $ref: './components/common.yaml#/components/parameters/Cursor'
+        - $ref: './components/common.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Orders page.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './components/common.yaml#/components/schemas/PageInfo'
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Order' } }
+  /internal/v1/orders/{id}:
+    get:
+      operationId: getOrderInternal
+      summary: Get any order (admin)
+      description: No ownership check; requires service token.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/OrderID' }]
+      responses:
+        '200':
+          description: Order.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /internal/v1/orders/{id}/cancel:
+    post:
+      operationId: cancelOrderInternal
+      summary: Cancel an order (admin)
+      description: Same rules as the public cancel; actor recorded as admin.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/OrderID' }]
+      requestBody: { $ref: '#/components/requestBodies/AdminAction' }
+      responses:
+        '200':
+          description: Cancelled.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+  /internal/v1/orders/{id}/retry:
+    post:
+      operationId: retryOrder
+      summary: Retry supplier fulfilment (admin)
+      description: SupplierFailed → Processing.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrderID'
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody: { $ref: '#/components/requestBodies/AdminAction' }
+      responses:
+        '200':
+          description: Order back in Processing.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+  /internal/v1/orders/{id}/refund:
+    post:
+      operationId: refundOrder
+      summary: Refund (admin)
+      description: SupplierFailed → RefundPending; emits RefundRequested.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrderID'
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody: { $ref: '#/components/requestBodies/AdminAction' }
+      responses:
+        '200':
+          description: Order in RefundPending.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness probe
+      description: Returns 200 while the process can serve HTTP.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+  /readyz:
+    get:
+      operationId: readyz
+      summary: Readiness probe
+      description: Checks the database and the message broker.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+        '503': { $ref: './components/common.yaml#/components/responses/Unready' }
+  /metrics:
+    get:
+      operationId: metrics
+      summary: Prometheus metrics
+      description: Prometheus text exposition format.
+      tags: [ops]
+      security: []
+      responses:
+        '200':
+          description: Metrics.
+          content: { text/plain: { schema: { type: string } } }
+components:
+  securitySchemes:
+    bearerAuth: { $ref: './components/common.yaml#/components/securitySchemes/bearerAuth' }
+    serviceAuth: { $ref: './components/common.yaml#/components/securitySchemes/serviceAuth' }
+  parameters:
+    OrderID:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
+  requestBodies:
+    AdminAction:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [admin_id, reason]
+            additionalProperties: false
+            properties:
+              admin_id: { type: string }
+              reason: { type: string, minLength: 3, maxLength: 500 }
+  schemas:
+    OrderStatus:
+      type: string
+      enum: [Created, AwaitingPayment, Paid, Processing, Completed, Cancelled, PaymentFailed, SupplierFailed, RefundPending, Refunded]
+    ProductSnapshot:
+      type: object
+      required: [product_id, type, operator_code, name_fa, name_en, face_value]
+      properties:
+        product_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        type: { type: string, enum: [airtime, data_bundle] }
+        operator_code: { type: string }
+        name_fa: { type: string }
+        name_prs: { type: string }
+        name_en: { type: string }
+        face_value: { $ref: './components/common.yaml#/components/schemas/Money' }
+        data_mb: { type: [integer, 'null'] }
+        validity_days: { type: [integer, 'null'] }
+    PriceSnapshot:
+      type: object
+      description: Copy of the consumed quote; FX changes never alter it.
+      required: [quote_id, fx_rate_id, fx_rate, breakdown, pay_amount]
+      properties:
+        quote_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        fx_rate_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        fx_rate: { type: string }
+        breakdown: { type: object, additionalProperties: true }
+        pay_amount: { $ref: './components/common.yaml#/components/schemas/Money' }
+    Order:
+      type: object
+      required: [id, order_no, user_id, status, product_snapshot, price_snapshot, recipient_msisdn, pay_amount, created_at, updated_at]
+      properties:
+        id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        order_no: { type: string, examples: [ORD-20261206-000123] }
+        user_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        product_snapshot: { $ref: '#/components/schemas/ProductSnapshot' }
+        price_snapshot: { $ref: '#/components/schemas/PriceSnapshot' }
+        recipient_msisdn: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+        pay_amount: { $ref: './components/common.yaml#/components/schemas/Money' }
+        payment_id: { type: [string, 'null'], format: uuid }
+        provider_request_id: { type: [string, 'null'], format: uuid }
+        failure_reason: { type: [string, 'null'] }
+        correlation_id: { type: string }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        updated_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+    Timeline:
+      type: object
+      required: [order_id, correlation_id, entries]
+      properties:
+        order_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        correlation_id: { type: string }
+        payment_id: { type: [string, 'null'], format: uuid }
+        provider_request_id: { type: [string, 'null'], format: uuid }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [to_status, actor, created_at]
+            properties:
+              from_status: { oneOf: [{ $ref: '#/components/schemas/OrderStatus' }, { type: 'null' }] }
+              to_status: { $ref: '#/components/schemas/OrderStatus' }
+              reason: { type: [string, 'null'] }
+              actor: { type: string, enum: [system, user, admin] }
+              actor_id: { type: [string, 'null'] }
+              created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }

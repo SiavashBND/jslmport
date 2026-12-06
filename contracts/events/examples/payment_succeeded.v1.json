@@ -1,0 +1,22 @@
+{
+  "event_id": "17d6ebbb-4d04-4867-aa35-b1ab69d68a6e",
+  "event_type": "PaymentSucceeded",
+  "event_version": 1,
+  "occurred_at": "2026-12-06T10:00:00Z",
+  "producer": "payment-service",
+  "correlation_id": "00000000-0000-0000-0000-000000000002",
+  "trace_parent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "aggregate_id": "00000000-0000-0000-0000-000000000005",
+  "payload": {
+    "payment_id": "00000000-0000-0000-0000-000000000005",
+    "order_id": "00000000-0000-0000-0000-000000000002",
+    "user_id": "00000000-0000-0000-0000-000000000001",
+    "amount": {
+      "amount": 1250000,
+      "currency": "IRR"
+    },
+    "gateway": "mock",
+    "gateway_reference": "MOCK-778812",
+    "verified_at": "2026-12-06T10:00:00Z"
+  }
+}

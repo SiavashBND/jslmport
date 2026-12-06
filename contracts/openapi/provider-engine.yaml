@@ -1,0 +1,213 @@
+openapi: 3.1.0
+info:
+  title: provider-engine
+  version: 1.0.0
+  description: |
+    Standard supplier contract and adapters (mock + first real Afghan top-up
+    supplier). Selects a provider by priority, health and circuit breaker;
+    8 s timeout, max 3 retries with backoff + jitter for retryable errors,
+    fallback to the next provider on definitive failure. After a timeout the
+    order is never re-sent: status is polled until definitive.
+    Raw provider errors never leave this service; normalized codes are
+    INVALID_MSISDN, OPERATOR_UNAVAILABLE, INSUFFICIENT_PROVIDER_BALANCE,
+    PRODUCT_UNAVAILABLE, TIMEOUT, DUPLICATE, UNKNOWN (+ retryable flag).
+servers:
+  - url: http://localhost:8080
+    description: Gateway (dev)
+  - url: http://provider-engine:8106
+    description: Internal network
+tags:
+  - name: providers
+  - name: providers-internal
+  - name: ops
+paths:
+  /internal/v1/providers/orders:
+    post:
+      operationId: createSupplierOrder
+      summary: Submit a top-up (order-service)
+      description: Asynchronous; the result arrives as SupplierOrderSucceeded / SupplierOrderFailed.
+      tags: [providers-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: './components/common.yaml#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_id, product_id, recipient_msisdn, face_value]
+              additionalProperties: false
+              properties:
+                order_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+                product_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+                recipient_msisdn: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+                face_value: { $ref: './components/common.yaml#/components/schemas/Money' }
+                exclude_providers:
+                  type: array
+                  description: Providers already tried (manual retry).
+                  items: { type: string }
+      responses:
+        '202':
+          description: Accepted.
+          content: { application/json: { schema: { $ref: '#/components/schemas/SupplierOrder' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+  /internal/v1/providers/orders/{id}:
+    get:
+      operationId: getSupplierOrder
+      summary: Get a supplier order
+      description: With all attempts across providers.
+      tags: [providers-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
+      responses:
+        '200':
+          description: Supplier order.
+          content: { application/json: { schema: { $ref: '#/components/schemas/SupplierOrder' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /internal/v1/providers/{provider}/products:
+    get:
+      operationId: listProviderProducts
+      summary: Provider product list
+      description: Products/SKUs the provider currently offers.
+      tags: [providers-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ProviderCode' }]
+      responses:
+        '200':
+          description: Products.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [provider_sku, operator_code, face_value]
+                      properties:
+                        provider_sku: { type: string }
+                        operator_code: { type: string }
+                        face_value: { $ref: './components/common.yaml#/components/schemas/Money' }
+                        cost: { $ref: './components/common.yaml#/components/schemas/Money' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /internal/v1/providers/health:
+    get:
+      operationId: getProvidersHealth
+      summary: Provider health and circuit state
+      description: Used by the admin panel.
+      tags: [providers-internal]
+      security: [{ serviceAuth: [] }]
+      responses:
+        '200':
+          description: Health per provider.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [provider_code, healthy, circuit_state, checked_at]
+                      properties:
+                        provider_code: { type: string }
+                        healthy: { type: boolean }
+                        circuit_state: { type: string, enum: [closed, open, half_open] }
+                        success_ratio_10m: { type: [number, 'null'], minimum: 0, maximum: 1 }
+                        last_error: { type: [string, 'null'] }
+                        checked_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+  /api/v1/providers/{provider}/callbacks:
+    post:
+      operationId: providerCallback
+      summary: Provider callback (public)
+      description: Signature/HMAC and IP allow-list validated by the adapter's ParseCallback.
+      tags: [providers]
+      security: []
+      parameters: [{ $ref: '#/components/parameters/ProviderCode' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '200': { description: Acknowledged. }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness probe
+      description: Returns 200 while the process can serve HTTP.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+  /readyz:
+    get:
+      operationId: readyz
+      summary: Readiness probe
+      description: Checks the database and the message broker.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+        '503': { $ref: './components/common.yaml#/components/responses/Unready' }
+  /metrics:
+    get:
+      operationId: metrics
+      summary: Prometheus metrics
+      description: Prometheus text exposition format.
+      tags: [ops]
+      security: []
+      responses:
+        '200':
+          description: Metrics.
+          content: { text/plain: { schema: { type: string } } }
+components:
+  securitySchemes:
+    serviceAuth: { $ref: './components/common.yaml#/components/securitySchemes/serviceAuth' }
+  parameters:
+    ProviderCode:
+      name: provider
+      in: path
+      required: true
+      schema: { type: string, examples: [mock] }
+  schemas:
+    NormalizedError:
+      type: object
+      required: [code, retryable]
+      properties:
+        code: { type: string, enum: [INVALID_MSISDN, OPERATOR_UNAVAILABLE, INSUFFICIENT_PROVIDER_BALANCE, PRODUCT_UNAVAILABLE, TIMEOUT, DUPLICATE, UNKNOWN] }
+        retryable: { type: boolean }
+        message: { type: string }
+    Attempt:
+      type: object
+      required: [provider_code, attempt, request_ref, status, created_at]
+      properties:
+        provider_code: { type: string }
+        attempt: { type: integer, minimum: 1 }
+        request_ref: { type: string }
+        status: { type: string, enum: [pending, unknown, succeeded, failed] }
+        error: { oneOf: [{ $ref: '#/components/schemas/NormalizedError' }, { type: 'null' }] }
+        latency_ms: { type: [integer, 'null'] }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+    SupplierOrder:
+      type: object
+      required: [id, order_id, status, attempts]
+      properties:
+        id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        order_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        status: { type: string, enum: [accepted, processing, succeeded, failed] }
+        provider_code: { type: [string, 'null'] }
+        provider_reference: { type: [string, 'null'] }
+        attempts: { type: array, items: { $ref: '#/components/schemas/Attempt' } }

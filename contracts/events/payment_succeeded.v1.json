@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.platform.local/events/payment_succeeded.v1.json",
+  "title": "PaymentSucceeded v1",
+  "description": "Producer: payment-service. Routing key: payment.payment_succeeded.",
+  "x-routing-key": "payment.payment_succeeded",
+  "x-producer": "payment-service",
+  "x-consumers": [
+    "order",
+    "notification"
+  ],
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "PaymentSucceeded"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "payment-service"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "payment_id",
+        "order_id",
+        "user_id",
+        "amount",
+        "gateway",
+        "gateway_reference",
+        "verified_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "payment_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "order_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "user_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "amount": {
+          "$ref": "common.json#/$defs/money"
+        },
+        "gateway": {
+          "type": "string"
+        },
+        "gateway_reference": {
+          "type": "string"
+        },
+        "verified_at": {
+          "$ref": "common.json#/$defs/timestamp"
+        }
+      }
+    }
+  }
+}

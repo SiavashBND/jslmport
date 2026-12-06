@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.platform.local/events/refund_completed.v1.json",
+  "title": "RefundCompleted v1",
+  "description": "Producer: payment-service. Routing key: payment.refund_completed.",
+  "x-routing-key": "payment.refund_completed",
+  "x-producer": "payment-service",
+  "x-consumers": [
+    "order",
+    "notification"
+  ],
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "RefundCompleted"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "payment-service"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "refund_id",
+        "refund_ref",
+        "payment_id",
+        "order_id",
+        "user_id",
+        "amount",
+        "completed_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "refund_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "refund_ref": {
+          "type": "string"
+        },
+        "payment_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "order_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "user_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "amount": {
+          "$ref": "common.json#/$defs/money"
+        },
+        "gateway_reference": {
+          "type": "string"
+        },
+        "completed_at": {
+          "$ref": "common.json#/$defs/timestamp"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.platform.local/events/refund_requested.v1.json",
+  "title": "RefundRequested v1",
+  "description": "Producer: order-service. Routing key: order.refund_requested.",
+  "x-routing-key": "order.refund_requested",
+  "x-producer": "order-service",
+  "x-consumers": [
+    "payment"
+  ],
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "RefundRequested"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "order-service"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "refund_ref",
+        "order_id",
+        "payment_id",
+        "user_id",
+        "amount",
+        "reason",
+        "actor"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "refund_ref": {
+          "type": "string"
+        },
+        "order_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "payment_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "user_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "amount": {
+          "$ref": "common.json#/$defs/money"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string",
+          "enum": [
+            "system",
+            "admin"
+          ]
+        }
+      }
+    }
+  }
+}

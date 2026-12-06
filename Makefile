@@ -11,7 +11,7 @@ SPECTRAL     := npx -y @stoplight/spectral-cli@6
 
 .DEFAULT_GOAL := help
 
-.PHONY: help env certs up down restart ps logs migrate seed test test-int e2e smoke db-isolation lint lint-go lint-contracts gen build images demo clean
+.PHONY: help env certs up down restart ps logs migrate seed test cover test-int e2e smoke db-isolation lint lint-go lint-contracts gen build images demo clean
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n",$$1,$$2}'
@@ -47,7 +47,10 @@ seed: ## Load seed data (operators, sample bundles, FX rates, default admin)
 	@scripts/seed.sh
 
 test: ## Unit tests for all Go modules
-	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && GOWORK=off go test -race -cover ./...) || exit 1; done
+	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && GOWORK=off go test -race ./...) || exit 1; done
+
+cover: ## Unit tests with coverage report per module
+	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && GOWORK=off go test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | tail -1) || exit 1; done
 
 test-int: ## Integration tests (testcontainers: real Postgres/Redis/RabbitMQ; needs Docker)
 	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && GOWORK=off go test -race -tags integration -count=1 ./...) || exit 1; done
@@ -69,7 +72,7 @@ lint-go:
 
 lint-contracts: ## Lint OpenAPI with spectral and validate event JSON Schemas
 	$(SPECTRAL) lint --fail-severity=warn contracts/openapi/*.yaml
-	@node scripts/validate_event_schemas.mjs
+	@python3 scripts/validate_event_schemas.py
 
 gen: ## Generate code from OpenAPI (oapi-codegen) and SQL (sqlc) where configured
 	@for svc in $(GO_SERVICES); do \

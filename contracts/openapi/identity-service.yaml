@@ -1,0 +1,323 @@
+openapi: 3.1.0
+info:
+  title: identity-service
+  version: 1.0.0
+  description: |
+    Phone + OTP authentication, JWT issuing (RS256), refresh-token rotation,
+    roles/permissions and the `profile` module (own schema).
+    The first successful OTP verification creates the user (emits UserRegistered).
+servers:
+  - url: http://localhost:8080
+    description: Gateway (dev)
+  - url: http://identity-service:8101
+    description: Internal network
+tags:
+  - name: auth
+  - name: users
+  - name: profiles
+  - name: ops
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/auth/otp/request:
+    post:
+      operationId: requestOtp
+      summary: Send an OTP code by SMS
+      description: |
+        Stores a hashed code in Redis (`otp:{phone}`, TTL 2 min, max 5 attempts).
+        Rate limited: 1 per 60 s and 5 per hour per phone and per IP.
+      tags: [auth]
+      security: []
+      parameters: [{ $ref: './components/common.yaml#/components/parameters/RequestID' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              additionalProperties: false
+              properties:
+                phone: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+      responses:
+        '202':
+          description: Code sent (the same response is returned for unknown numbers).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expires_in, resend_after]
+                properties:
+                  expires_in: { type: integer, description: Seconds until the code expires., examples: [120] }
+                  resend_after: { type: integer, description: Seconds before another code may be requested., examples: [60] }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '429': { $ref: './components/common.yaml#/components/responses/TooManyRequests' }
+  /api/v1/auth/otp/verify:
+    post:
+      operationId: verifyOtp
+      summary: Verify the OTP and issue tokens
+      description: Creates the user on first login. Returns 422 OTP_INVALID / OTP_EXPIRED / OTP_ATTEMPTS_EXCEEDED.
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code, device]
+              additionalProperties: false
+              properties:
+                phone: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+                code: { type: string, pattern: '^[0-9]{4,8}$' }
+                device: { $ref: '#/components/schemas/DeviceInput' }
+      responses:
+        '200':
+          description: Authenticated.
+          content: { application/json: { schema: { $ref: '#/components/schemas/TokenPair' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+        '429': { $ref: './components/common.yaml#/components/responses/TooManyRequests' }
+  /api/v1/auth/refresh:
+    post:
+      operationId: refreshTokens
+      summary: Rotate the refresh token
+      description: The presented refresh token is revoked and a new pair is issued. Reuse of a revoked token revokes the whole session.
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              additionalProperties: false
+              properties:
+                refresh_token: { type: string }
+      responses:
+        '200':
+          description: New token pair.
+          content: { application/json: { schema: { $ref: '#/components/schemas/TokenPair' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: Revoke the current session
+      description: Revokes the session bound to the access token.
+      tags: [auth]
+      responses:
+        '204': { description: Logged out. }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+  /api/v1/users/me:
+    get:
+      operationId: getMe
+      summary: Current user
+      description: Returns the authenticated user.
+      tags: [users]
+      responses:
+        '200':
+          description: User.
+          content: { application/json: { schema: { $ref: '#/components/schemas/User' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+  /api/v1/users/me/permissions:
+    get:
+      operationId: getMyPermissions
+      summary: Current user's roles and permissions
+      description: Effective roles and permissions.
+      tags: [users]
+      responses:
+        '200':
+          description: Permissions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [roles, permissions]
+                properties:
+                  roles: { type: array, items: { type: string } }
+                  permissions: { type: array, items: { type: string } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+  /api/v1/profiles/me:
+    get:
+      operationId: getMyProfile
+      summary: Current user's profile
+      description: Profile stored in the `profile` schema.
+      tags: [profiles]
+      responses:
+        '200':
+          description: Profile.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Profile' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+    put:
+      operationId: updateMyProfile
+      summary: Update profile
+      description: Full replacement of editable profile fields.
+      tags: [profiles]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ProfileInput' } } }
+      responses:
+        '200':
+          description: Updated profile.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Profile' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+  /api/v1/profiles/me/addresses:
+    get:
+      operationId: listMyAddresses
+      summary: List addresses
+      description: Addresses of the current user.
+      tags: [profiles]
+      responses:
+        '200':
+          description: Addresses.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Address' } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+    post:
+      operationId: createMyAddress
+      summary: Add an address
+      description: Adds an address to the current user's profile.
+      tags: [profiles]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AddressInput' } } }
+      responses:
+        '201':
+          description: Created.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Address' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+  /.well-known/jwks.json:
+    get:
+      operationId: getJwks
+      summary: JSON Web Key Set
+      description: Public keys used to verify access tokens (RS256).
+      tags: [auth]
+      security: []
+      responses:
+        '200':
+          description: JWKS.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      required: [kty, kid, use, alg, n, e]
+                      properties:
+                        kty: { type: string, const: RSA }
+                        kid: { type: string }
+                        use: { type: string, const: sig }
+                        alg: { type: string, const: RS256 }
+                        n: { type: string }
+                        e: { type: string }
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness probe
+      description: Returns 200 while the process can serve HTTP.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+  /readyz:
+    get:
+      operationId: readyz
+      summary: Readiness probe
+      description: Checks the database and the message broker.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+        '503': { $ref: './components/common.yaml#/components/responses/Unready' }
+  /metrics:
+    get:
+      operationId: metrics
+      summary: Prometheus metrics
+      description: Prometheus text exposition format.
+      tags: [ops]
+      security: []
+      responses:
+        '200':
+          description: Metrics.
+          content: { text/plain: { schema: { type: string } } }
+components:
+  securitySchemes:
+    bearerAuth: { $ref: './components/common.yaml#/components/securitySchemes/bearerAuth' }
+  schemas:
+    DeviceInput:
+      type: object
+      required: [device_id, platform]
+      additionalProperties: false
+      properties:
+        device_id: { type: string, maxLength: 128 }
+        name: { type: string, maxLength: 128 }
+        platform: { type: string, enum: [android, ios, web] }
+    TokenPair:
+      type: object
+      required: [access_token, refresh_token, token_type, expires_in, user]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, examples: [900] }
+        user: { $ref: '#/components/schemas/User' }
+        is_new_user: { type: boolean }
+    User:
+      type: object
+      required: [id, phone, status, country_code, created_at]
+      properties:
+        id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        phone: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+        status: { type: string, enum: [active, blocked] }
+        country_code: { type: string, examples: [IR] }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+    ProfileInput:
+      type: object
+      required: [language]
+      additionalProperties: false
+      properties:
+        full_name: { type: string, maxLength: 200 }
+        language: { type: string, enum: [fa, prs, en] }
+        notification_prefs:
+          type: object
+          properties:
+            sms: { type: boolean }
+            push: { type: boolean }
+    Profile:
+      allOf:
+        - $ref: '#/components/schemas/ProfileInput'
+        - type: object
+          required: [user_id]
+          properties:
+            user_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+    AddressInput:
+      type: object
+      required: [country_code, city, line1]
+      additionalProperties: false
+      properties:
+        label: { type: string, maxLength: 64 }
+        country_code: { type: string, enum: [IR, AF] }
+        province: { type: string }
+        city: { type: string }
+        line1: { type: string }
+        postal_code: { type: string }
+    Address:
+      allOf:
+        - $ref: '#/components/schemas/AddressInput'
+        - type: object
+          required: [id, created_at]
+          properties:
+            id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+            created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }

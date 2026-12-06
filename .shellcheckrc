@@ -1,0 +1,2 @@
+# pass() always returns 0, so `test && pass || fail` is safe in our scripts.
+disable=SC2015,SC1091

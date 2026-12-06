@@ -477,12 +477,12 @@ make demo          # up + seed + باز کردن پنل و اپ دمو
 
 ### فاز ۰ — Foundation
 
-- [ ] **M0.1** اسکلت monorepo، Makefile، `.editorconfig`, `.gitignore`, `.env.example`
-- [ ] **M0.2** `docker-compose.yml`: Postgres (+ اسکریپت ساخت database و یوزر برای هر سرویس)، Redis، RabbitMQ (+ definitions)، Nginx، Prometheus، Grafana، Loki
-- [ ] **M0.3** `shared/go`: logger (slog)، otel setup، middleware (request-id, recover, logging)، error model، idempotency، outbox relay، consumer با processed_events، کلاینت HTTP با timeout/retry
-- [ ] **M0.4** `contracts/`: OpenAPI همه سرویس‌های MVP + JSON Schema رویدادها
-- [ ] **M0.5** CI (GitHub Actions): lint، test، build image برای هر سرویس فقط وقتی مسیر آن تغییر کرده
-- [ ] **M0.6** ADRهای اولیه: انتخاب Go/Django، database-per-service، outbox، مدل پول
+- [x] **M0.1** اسکلت monorepo، Makefile، `.editorconfig`, `.gitignore`, `.env.example`
+- [x] **M0.2** `docker-compose.yml`: Postgres (+ اسکریپت ساخت database و یوزر برای هر سرویس)، Redis، RabbitMQ (+ definitions)، Nginx، Prometheus، Grafana، Loki
+- [x] **M0.3** `shared/go`: logger (slog)، otel setup، middleware (request-id, recover, logging)، error model، idempotency، outbox relay، consumer با processed_events، کلاینت HTTP با timeout/retry
+- [x] **M0.4** `contracts/`: OpenAPI همه سرویس‌های MVP + JSON Schema رویدادها
+- [x] **M0.5** CI (GitHub Actions): lint، test، build image برای هر سرویس فقط وقتی مسیر آن تغییر کرده
+- [x] **M0.6** ADRهای اولیه: انتخاب Go/Django، database-per-service، outbox، مدل پول
 - **معیار پذیرش:** `make up` کل زیرساخت را بالا می‌آورد؛ یک سرویس hello-world Go از Gateway در دسترس است و trace آن در Grafana دیده می‌شود.
 
 ### فاز ۱ — MVP

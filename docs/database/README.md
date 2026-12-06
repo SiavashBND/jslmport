@@ -1,0 +1,40 @@
+# Database
+
+[ADR-0002](../architecture/adr-0002-database-per-service.md): یک کلاستر PostgreSQL 16، یک database و یک یوزر برای هر سرویس.
+
+| سرویس | database | یوزر | متغیر رمز در `.env` |
+|---|---|---|---|
+| identity-service | `identity` | `identity_svc` | `IDENTITY_DB_PASSWORD` |
+| catalog-service | `catalog` | `catalog_svc` | `CATALOG_DB_PASSWORD` |
+| pricing-service | `pricing` | `pricing_svc` | `PRICING_DB_PASSWORD` |
+| order-service | `orders` | `orders_svc` | `ORDERS_DB_PASSWORD` |
+| payment-service | `payment` | `payment_svc` | `PAYMENT_DB_PASSWORD` |
+| provider-engine | `provider` | `provider_svc` | `PROVIDER_DB_PASSWORD` |
+| notification-service | `notification` | `notification_svc` | `NOTIFICATION_DB_PASSWORD` |
+| admin-service | `admin` | `admin_svc` | `ADMIN_DB_PASSWORD` |
+
+بررسی ایزوله بودن: `make db-isolation`.
+
+## Migration
+
+- ابزار: `golang-migrate`؛ فایل‌ها: `services/<svc>/migrations/NNNN_name.up.sql` و `.down.sql`.
+- هر سرویس فقط با یوزر خودش migrate می‌کند؛ `make migrate` همه را به ترتیب اجرا می‌کند.
+- migration باید backward-compatible باشد (expand → migrate → contract) تا deploy بدون downtime ممکن باشد.
+
+## جداول استاندارد
+
+هر سرویسی که رویداد منتشر/مصرف می‌کند یا API idempotent دارد این جداول را در migration خودش کپی می‌کند (DDL مرجع در کد):
+
+| جدول | منبع DDL | کاربرد |
+|---|---|---|
+| `outbox` | `outbox.Schema` | رویدادهای منتشرنشده ([ADR-0003](../architecture/adr-0003-transactional-outbox.md)) |
+| `processed_events` | `rabbitmq.ProcessedEventsSchema` | حذف تکرار در مصرف‌کننده |
+| `idempotency_keys` | `idempotency.PostgresSchema` | ذخیره پاسخ درخواست‌های idempotent (+ کش Redis) |
+
+## قواعد
+
+- پول: `BIGINT` + ستون ارز؛ نرخ: `numeric(20,8)` ([ADR-0004](../architecture/adr-0004-money-model.md)).
+- کلید اصلی: `uuid`؛ زمان‌ها: `timestamptz` (UTC).
+- Optimistic locking با ستون `version` روی aggregateهایی که state machine دارند.
+- فیلدهای حساس (کلید API تأمین‌کننده) با AES-GCM رمز می‌شوند؛ کلید از secret store.
+- Backup روزانه + تست بازیابی ماهانه (اسکریپت‌ها با اولین سرویس دارای داده در فاز ۱ اضافه می‌شوند).

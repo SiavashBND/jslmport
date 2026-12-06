@@ -1,0 +1,265 @@
+openapi: 3.1.0
+info:
+  title: pricing-service
+  version: 1.0.0
+  description: |
+    FX rates, pricing rules (margin, fees, discounts) and single-use quotes
+    valid for 10 minutes. Final IRR amounts are rounded up to a multiple of
+    1000 rials (configurable). A rate is never stored without source and validity.
+servers:
+  - url: http://localhost:8080
+    description: Gateway (dev)
+  - url: http://pricing-service:8103
+    description: Internal network
+tags:
+  - name: pricing
+  - name: pricing-internal
+  - name: ops
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/pricing/quote:
+    post:
+      operationId: createQuote
+      summary: Create a price quote
+      description: Returns 422 PRODUCT_UNAVAILABLE or FX_RATE_UNAVAILABLE when a price cannot be computed.
+      tags: [pricing]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_id, pay_currency]
+              additionalProperties: false
+              properties:
+                product_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+                pay_currency: { $ref: './components/common.yaml#/components/schemas/Currency' }
+      responses:
+        '201':
+          description: Quote (valid 10 minutes, single use).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Quote' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+  /api/v1/pricing/rates:
+    get:
+      operationId: listRates
+      summary: Current FX rates
+      description: Currently valid rate per currency pair.
+      tags: [pricing]
+      security: []
+      responses:
+        '200':
+          description: Rates.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/FxRate' } }
+  /internal/v1/pricing/quotes/{id}:
+    get:
+      operationId: getQuote
+      summary: Get a quote (order-service)
+      description: Read a quote by id.
+      tags: [pricing-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/QuoteID' }]
+      responses:
+        '200':
+          description: Quote.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Quote' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /internal/v1/pricing/quotes/{id}/consume:
+    post:
+      operationId: consumeQuote
+      summary: Consume a quote (order-service only, idempotent)
+      description: |
+        Marks the quote consumed by `order_id`. Repeating with the same order_id
+        returns the same result; another order_id gets 409 QUOTE_ALREADY_CONSUMED;
+        an expired quote gets 422 QUOTE_EXPIRED.
+      tags: [pricing-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/QuoteID'
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_id, user_id]
+              additionalProperties: false
+              properties:
+                order_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+                user_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+      responses:
+        '200':
+          description: Consumed quote (price snapshot source).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Quote' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+  /internal/v1/pricing/rates:
+    post:
+      operationId: createRate
+      summary: Record an FX rate (admin)
+      description: Source and validity window are mandatory.
+      tags: [pricing-internal]
+      security: [{ serviceAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/FxRateInput' } } }
+      responses:
+        '201':
+          description: Created.
+          content: { application/json: { schema: { $ref: '#/components/schemas/FxRate' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/pricing/rules:
+    get:
+      operationId: listRules
+      summary: List pricing rules (admin)
+      description: All rules, active and inactive.
+      tags: [pricing-internal]
+      security: [{ serviceAuth: [] }]
+      responses:
+        '200':
+          description: Rules.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/PricingRule' } }
+    post:
+      operationId: createRule
+      summary: Create a pricing rule (admin)
+      description: Most specific scope wins (product > operator > country > global), then priority.
+      tags: [pricing-internal]
+      security: [{ serviceAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PricingRuleInput' } } }
+      responses:
+        '201':
+          description: Created.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PricingRule' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness probe
+      description: Returns 200 while the process can serve HTTP.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+  /readyz:
+    get:
+      operationId: readyz
+      summary: Readiness probe
+      description: Checks the database and the message broker.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+        '503': { $ref: './components/common.yaml#/components/responses/Unready' }
+  /metrics:
+    get:
+      operationId: metrics
+      summary: Prometheus metrics
+      description: Prometheus text exposition format.
+      tags: [ops]
+      security: []
+      responses:
+        '200':
+          description: Metrics.
+          content: { text/plain: { schema: { type: string } } }
+components:
+  securitySchemes:
+    bearerAuth: { $ref: './components/common.yaml#/components/securitySchemes/bearerAuth' }
+    serviceAuth: { $ref: './components/common.yaml#/components/securitySchemes/serviceAuth' }
+  parameters:
+    QuoteID:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
+  schemas:
+    DecimalRate:
+      type: string
+      description: Decimal rate as a string (numeric(20,8)) — never a float.
+      pattern: '^[0-9]+(\.[0-9]{1,8})?$'
+      examples: ['5250.00000000']
+    FxRateInput:
+      type: object
+      required: [base, quote, rate, source, valid_from, valid_until]
+      additionalProperties: false
+      properties:
+        base: { $ref: './components/common.yaml#/components/schemas/Currency' }
+        quote: { $ref: './components/common.yaml#/components/schemas/Currency' }
+        rate: { $ref: '#/components/schemas/DecimalRate' }
+        source: { type: string, minLength: 1, examples: [manual:treasury] }
+        valid_from: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        valid_until: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+    FxRate:
+      allOf:
+        - $ref: '#/components/schemas/FxRateInput'
+        - type: object
+          required: [id, recorded_at]
+          properties:
+            id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+            recorded_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+            created_by: { type: string }
+    PricingRuleInput:
+      type: object
+      required: [scope, margin_bps, priority, active, valid_from]
+      additionalProperties: false
+      properties:
+        scope: { type: string, enum: [global, country, operator, product] }
+        scope_ref: { type: [string, 'null'] }
+        margin_bps: { type: integer, minimum: 0, maximum: 10000, description: Margin in basis points. }
+        fixed_fee: { $ref: './components/common.yaml#/components/schemas/Money' }
+        priority: { type: integer }
+        active: { type: boolean }
+        valid_from: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        valid_until: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+    PricingRule:
+      allOf:
+        - $ref: '#/components/schemas/PricingRuleInput'
+        - type: object
+          required: [id]
+          properties:
+            id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+    Breakdown:
+      type: object
+      required: [base_price, fx_rate, fx_source, margin, fee, discount, total]
+      properties:
+        base_price: { $ref: './components/common.yaml#/components/schemas/Money' }
+        fx_rate: { $ref: '#/components/schemas/DecimalRate' }
+        fx_source: { type: string }
+        margin: { $ref: './components/common.yaml#/components/schemas/Money' }
+        fee: { $ref: './components/common.yaml#/components/schemas/Money' }
+        discount: { $ref: './components/common.yaml#/components/schemas/Money' }
+        rounding: { $ref: './components/common.yaml#/components/schemas/Money' }
+        total: { $ref: './components/common.yaml#/components/schemas/Money' }
+    Quote:
+      type: object
+      required: [id, product_id, face_value, pay_amount, fx_rate_id, fx_rate, breakdown, expires_at, created_at]
+      properties:
+        id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        user_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        product_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        face_value: { $ref: './components/common.yaml#/components/schemas/Money' }
+        pay_amount: { $ref: './components/common.yaml#/components/schemas/Money' }
+        fx_rate_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        fx_rate: { $ref: '#/components/schemas/DecimalRate' }
+        breakdown: { $ref: '#/components/schemas/Breakdown' }
+        expires_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        consumed_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }

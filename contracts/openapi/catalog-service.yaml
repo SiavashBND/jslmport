@@ -1,0 +1,252 @@
+openapi: 3.1.0
+info:
+  title: catalog-service
+  version: 1.0.0
+  description: Afghan operators, categories, airtime and data bundles, publication status. Published product lists are cached in Redis (5 min).
+servers:
+  - url: http://localhost:8080
+    description: Gateway (dev)
+  - url: http://catalog-service:8102
+    description: Internal network
+tags:
+  - name: catalog
+  - name: catalog-internal
+  - name: ops
+paths:
+  /api/v1/catalog/categories:
+    get:
+      operationId: listCategories
+      summary: List categories
+      description: All categories (tree via parent_id).
+      tags: [catalog]
+      responses:
+        '200':
+          description: Categories.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Category' } }
+  /api/v1/catalog/operators:
+    get:
+      operationId: listOperators
+      summary: List operators
+      description: Active operators of a country.
+      tags: [catalog]
+      parameters:
+        - name: country
+          in: query
+          schema: { type: string, default: AF, pattern: '^[A-Z]{2}$' }
+      responses:
+        '200':
+          description: Operators.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Operator' } }
+  /api/v1/catalog/operators/detect:
+    get:
+      operationId: detectOperator
+      summary: Detect operator from MSISDN prefix
+      description: Returns 422 OPERATOR_NOT_DETECTED when no active operator matches.
+      tags: [catalog]
+      parameters:
+        - name: msisdn
+          in: query
+          required: true
+          schema: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+      responses:
+        '200':
+          description: Detected operator.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Operator' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+  /api/v1/catalog/products:
+    get:
+      operationId: listProducts
+      summary: List published products
+      description: Only `published` products are returned publicly.
+      tags: [catalog]
+      parameters:
+        - name: operator
+          in: query
+          description: Operator code.
+          schema: { type: string }
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/ProductType' }
+        - $ref: './components/common.yaml#/components/parameters/Cursor'
+        - $ref: './components/common.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Products page.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './components/common.yaml#/components/schemas/PageInfo'
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Product' } }
+  /api/v1/catalog/products/{id}:
+    get:
+      operationId: getProduct
+      summary: Get a product
+      description: A single published product.
+      tags: [catalog]
+      parameters: [{ $ref: '#/components/parameters/ProductID' }]
+      responses:
+        '200':
+          description: Product.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /internal/v1/catalog/products:
+    post:
+      operationId: createProduct
+      summary: Create a product (admin)
+      description: Creates a product in `draft` status.
+      tags: [catalog-internal]
+      security: [{ serviceAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ProductInput' } } }
+      responses:
+        '201':
+          description: Created.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/catalog/products/{id}:
+    get:
+      operationId: getProductInternal
+      summary: Get a product in any status (admin / order-service)
+      description: Returns draft and archived products too.
+      tags: [catalog-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ProductID' }]
+      responses:
+        '200':
+          description: Product.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+    put:
+      operationId: updateProduct
+      summary: Update a product (admin)
+      description: Updates fields and/or status; invalidates the product cache.
+      tags: [catalog-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ProductID' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ProductInput' } } }
+      responses:
+        '200':
+          description: Updated.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness probe
+      description: Returns 200 while the process can serve HTTP.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+  /readyz:
+    get:
+      operationId: readyz
+      summary: Readiness probe
+      description: Checks the database and the message broker.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+        '503': { $ref: './components/common.yaml#/components/responses/Unready' }
+  /metrics:
+    get:
+      operationId: metrics
+      summary: Prometheus metrics
+      description: Prometheus text exposition format.
+      tags: [ops]
+      security: []
+      responses:
+        '200':
+          description: Metrics.
+          content: { text/plain: { schema: { type: string } } }
+components:
+  securitySchemes:
+    serviceAuth: { $ref: './components/common.yaml#/components/securitySchemes/serviceAuth' }
+  parameters:
+    ProductID:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
+  schemas:
+    LocalizedName:
+      type: object
+      required: [name_fa, name_prs, name_en]
+      properties:
+        name_fa: { type: string }
+        name_prs: { type: string }
+        name_en: { type: string }
+    Category:
+      allOf:
+        - $ref: '#/components/schemas/LocalizedName'
+        - type: object
+          required: [id, slug]
+          properties:
+            id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+            slug: { type: string }
+            parent_id: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/UUID' }, { type: 'null' }] }
+    Operator:
+      type: object
+      required: [id, code, name, country_code, msisdn_prefixes, active]
+      properties:
+        id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        code: { type: string, examples: [ROSHAN] }
+        name: { type: string, examples: [Roshan] }
+        country_code: { type: string, examples: [AF] }
+        msisdn_prefixes: { type: array, items: { type: string }, examples: [['+9379', '+9372']] }
+        logo_url: { type: string, format: uri }
+        active: { type: boolean }
+    ProductType:
+      type: string
+      enum: [airtime, data_bundle]
+    ProductStatus:
+      type: string
+      enum: [draft, published, archived]
+    ProductInput:
+      allOf:
+        - $ref: '#/components/schemas/LocalizedName'
+        - type: object
+          required: [category_id, operator_id, type, face_value]
+          properties:
+            category_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+            operator_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+            type: { $ref: '#/components/schemas/ProductType' }
+            face_value: { $ref: './components/common.yaml#/components/schemas/Money' }
+            data_mb: { type: [integer, 'null'], minimum: 0 }
+            validity_days: { type: [integer, 'null'], minimum: 0 }
+            status: { $ref: '#/components/schemas/ProductStatus' }
+            attributes: { type: object, additionalProperties: true }
+    Product:
+      allOf:
+        - $ref: '#/components/schemas/ProductInput'
+        - type: object
+          required: [id, status, created_at, updated_at]
+          properties:
+            id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+            operator_code: { type: string }
+            created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+            updated_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }

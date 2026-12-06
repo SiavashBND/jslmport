@@ -1,0 +1,16 @@
+{
+  "event_id": "df80ea03-14e7-44c9-8b6d-5043171d6361",
+  "event_type": "UserRegistered",
+  "event_version": 1,
+  "occurred_at": "2026-12-06T10:00:00Z",
+  "producer": "identity-service",
+  "correlation_id": "00000000-0000-0000-0000-000000000001",
+  "trace_parent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "aggregate_id": "00000000-0000-0000-0000-000000000001",
+  "payload": {
+    "user_id": "00000000-0000-0000-0000-000000000001",
+    "phone": "+989121234567",
+    "country_code": "IR",
+    "language": "fa"
+  }
+}

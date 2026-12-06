@@ -1,0 +1,68 @@
+openapi: 3.1.0
+info:
+  title: hello-service
+  version: 1.0.0
+  description: Phase 0 walking skeleton proving gateway → service → logs/metrics/traces. Removed once Phase 1 services are live.
+servers:
+  - url: http://localhost:8080
+    description: Gateway (dev)
+  - url: http://hello-service:8100
+    description: Internal network
+tags:
+  - name: hello
+  - name: ops
+paths:
+  /api/v1/hello:
+    get:
+      operationId: hello
+      summary: Greeting
+      description: Returns a greeting; 400 VALIDATION_ERROR when name is longer than 64 characters.
+      tags: [hello]
+      parameters:
+        - name: name
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - $ref: './components/common.yaml#/components/parameters/RequestID'
+      responses:
+        '200':
+          description: Greeting.
+          headers:
+            X-Request-ID: { $ref: './components/common.yaml#/components/headers/X-Request-ID' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: { type: string, examples: ['Hello, world!'] }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness probe
+      description: Returns 200 while the process can serve HTTP.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+  /readyz:
+    get:
+      operationId: readyz
+      summary: Readiness probe
+      description: Checks the database and the message broker.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+        '503': { $ref: './components/common.yaml#/components/responses/Unready' }
+  /metrics:
+    get:
+      operationId: metrics
+      summary: Prometheus metrics
+      description: Prometheus text exposition format.
+      tags: [ops]
+      security: []
+      responses:
+        '200':
+          description: Metrics.
+          content: { text/plain: { schema: { type: string } } }

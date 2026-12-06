@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.platform.local/events/order_completed.v1.json",
+  "title": "OrderCompleted v1",
+  "description": "Producer: order-service. Routing key: order.order_completed.",
+  "x-routing-key": "order.order_completed",
+  "x-producer": "order-service",
+  "x-consumers": [
+    "notification"
+  ],
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "OrderCompleted"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "order-service"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "order_id",
+        "order_no",
+        "user_id",
+        "recipient_msisdn",
+        "product_name_fa",
+        "product_name_en",
+        "pay_amount"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "order_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "order_no": {
+          "type": "string"
+        },
+        "user_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "recipient_msisdn": {
+          "$ref": "common.json#/$defs/msisdn"
+        },
+        "product_name_fa": {
+          "type": "string"
+        },
+        "product_name_prs": {
+          "type": "string"
+        },
+        "product_name_en": {
+          "type": "string"
+        },
+        "pay_amount": {
+          "$ref": "common.json#/$defs/money"
+        },
+        "provider_reference": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

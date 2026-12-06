@@ -1,0 +1,25 @@
+{
+  "event_id": "37af9c83-497d-4f02-9634-d6a93dc9719d",
+  "event_type": "SupplierOrderSucceeded",
+  "event_version": 1,
+  "occurred_at": "2026-12-06T10:00:00Z",
+  "producer": "provider-engine",
+  "correlation_id": "00000000-0000-0000-0000-000000000002",
+  "trace_parent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "aggregate_id": "00000000-0000-0000-0000-000000000006",
+  "payload": {
+    "supplier_order_id": "00000000-0000-0000-0000-000000000006",
+    "order_id": "00000000-0000-0000-0000-000000000002",
+    "provider_code": "mock",
+    "provider_reference": "MP-99123",
+    "face_value": {
+      "amount": 10000,
+      "currency": "AFN"
+    },
+    "cost": {
+      "amount": 9700,
+      "currency": "AFN"
+    },
+    "completed_at": "2026-12-06T10:00:05Z"
+  }
+}

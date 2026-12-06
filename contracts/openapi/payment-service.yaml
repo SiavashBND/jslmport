@@ -1,0 +1,196 @@
+openapi: 3.1.0
+info:
+  title: payment-service
+  version: 1.0.0
+  description: |
+    Payment intents, gateway adapters (mock + one licensed Iranian gateway),
+    callbacks, server-side verification and refunds. A periodic job verifies
+    intents pending for more than 15 minutes. Emits PaymentSucceeded,
+    PaymentFailed and RefundCompleted.
+servers:
+  - url: http://localhost:8080
+    description: Gateway (dev)
+  - url: http://payment-service:8105
+    description: Internal network
+tags:
+  - name: payments
+  - name: payments-internal
+  - name: ops
+paths:
+  /internal/v1/payments/intents:
+    post:
+      operationId: createPaymentIntent
+      summary: Create a payment intent (order-service)
+      description: Idempotent per Idempotency-Key; one active intent per order.
+      tags: [payments-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: './components/common.yaml#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_id, user_id, amount, return_url]
+              additionalProperties: false
+              properties:
+                order_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+                user_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+                amount: { $ref: './components/common.yaml#/components/schemas/Money' }
+                gateway: { type: string, examples: [mock] }
+                return_url: { type: string, format: uri, description: Where the user lands after the gateway (display only). }
+      responses:
+        '201':
+          description: Intent created.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PaymentIntent' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+  /internal/v1/payments/{id}:
+    get:
+      operationId: getPayment
+      summary: Get a payment intent
+      description: Includes attempts and refunds.
+      tags: [payments-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/PaymentID' }]
+      responses:
+        '200':
+          description: Payment.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PaymentIntent' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /internal/v1/payments/{id}/refund:
+    post:
+      operationId: refundPayment
+      summary: Refund a payment
+      description: Idempotent; emits RefundCompleted when the gateway confirms.
+      tags: [payments-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PaymentID'
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, reason]
+              additionalProperties: false
+              properties:
+                amount: { $ref: './components/common.yaml#/components/schemas/Money' }
+                reason: { type: string }
+      responses:
+        '202':
+          description: Refund accepted.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Refund' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+  /api/v1/payments/callbacks/{provider}:
+    post:
+      operationId: paymentCallback
+      summary: Gateway callback (public)
+      description: |
+        Stored raw in gateway_callbacks with signature validity, then verified
+        server-to-server with the gateway. Duplicate callbacks have no second
+        effect. The response only drives the browser redirect.
+      tags: [payments]
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, examples: [mock] }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { type: object, additionalProperties: true }
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '302': { description: Redirect to the app result page. }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+    get:
+      operationId: paymentCallbackGet
+      summary: Gateway callback via GET (public)
+      description: Some gateways redirect with query parameters; same handling as POST.
+      tags: [payments]
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '302': { description: Redirect to the app result page. }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness probe
+      description: Returns 200 while the process can serve HTTP.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+  /readyz:
+    get:
+      operationId: readyz
+      summary: Readiness probe
+      description: Checks the database and the message broker.
+      tags: [ops]
+      security: []
+      responses:
+        '200': { $ref: './components/common.yaml#/components/responses/Healthy' }
+        '503': { $ref: './components/common.yaml#/components/responses/Unready' }
+  /metrics:
+    get:
+      operationId: metrics
+      summary: Prometheus metrics
+      description: Prometheus text exposition format.
+      tags: [ops]
+      security: []
+      responses:
+        '200':
+          description: Metrics.
+          content: { text/plain: { schema: { type: string } } }
+components:
+  securitySchemes:
+    serviceAuth: { $ref: './components/common.yaml#/components/securitySchemes/serviceAuth' }
+  parameters:
+    PaymentID:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
+  schemas:
+    PaymentStatus:
+      type: string
+      enum: [created, redirected, verifying, succeeded, failed, expired, refunded, partially_refunded]
+    PaymentIntent:
+      type: object
+      required: [id, order_id, user_id, amount, gateway, status, created_at]
+      properties:
+        id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        order_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        user_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        amount: { $ref: './components/common.yaml#/components/schemas/Money' }
+        gateway: { type: string }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        redirect_url: { type: [string, 'null'], format: uri }
+        gateway_reference: { type: [string, 'null'], description: Gateway tracking/reference number after verify. }
+        failure_reason: { type: [string, 'null'] }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        verified_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+    Refund:
+      type: object
+      required: [id, payment_id, amount, status, created_at]
+      properties:
+        id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        payment_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        amount: { $ref: './components/common.yaml#/components/schemas/Money' }
+        status: { type: string, enum: [pending, completed, failed] }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
