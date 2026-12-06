@@ -1,0 +1,90 @@
+# Platform monorepo — root Makefile. Every target delegates to per-service
+# tooling so each service still builds/tests/migrates independently.
+
+SHELL        := /bin/bash
+COMPOSE      := docker compose --env-file .env -f infrastructure/docker/docker-compose.yml
+GO_MODULES   := shared/go $(wildcard services/*-service) $(wildcard services/provider-engine)
+GO_SERVICES  := $(filter services/%,$(GO_MODULES))
+# Services with migrations (directory contains at least one *.up.sql).
+MIGRATABLE   := $(patsubst %/migrations/,%,$(sort $(dir $(wildcard services/*/migrations/*.up.sql))))
+SPECTRAL     := npx -y @stoplight/spectral-cli@6
+
+.DEFAULT_GOAL := help
+
+.PHONY: help env certs up down restart ps logs migrate seed test test-int e2e smoke db-isolation lint lint-go lint-contracts gen build images demo clean
+
+help: ## Show this help
+	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n",$$1,$$2}'
+
+env: ## Create .env from .env.example if missing (dev only)
+	@test -f .env || { cp .env.example .env; echo "created .env from .env.example"; }
+
+certs: ## Generate the self-signed dev TLS certificate for the gateway
+	@scripts/gen-dev-certs.sh
+
+up: env certs ## Start the whole stack (docker compose up -d)
+	$(COMPOSE) up -d --build --wait
+
+down: ## Stop the stack (keeps volumes)
+	$(COMPOSE) down
+
+clean: ## Stop the stack and DELETE all local data volumes
+	$(COMPOSE) down -v
+
+restart: down up ## Restart the stack
+
+ps: ## Show stack status
+	$(COMPOSE) ps
+
+logs: ## Follow logs (S=<service> to filter)
+	$(COMPOSE) logs -f $(S)
+
+migrate: ## Run migrations of every service against its own database
+	@if [ -z "$(MIGRATABLE)" ]; then echo "no service migrations yet"; fi
+	@for svc in $(MIGRATABLE); do $(MAKE) -C $$svc migrate-up || exit 1; done
+
+seed: ## Load seed data (operators, sample bundles, FX rates, default admin)
+	@scripts/seed.sh
+
+test: ## Unit tests for all Go modules
+	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && GOWORK=off go test -race -cover ./...) || exit 1; done
+
+test-int: ## Integration tests (testcontainers: real Postgres/Redis/RabbitMQ; needs Docker)
+	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && GOWORK=off go test -race -tags integration -count=1 ./...) || exit 1; done
+
+e2e: ## End-to-end top-up flow (Phase 1, M1.10)
+	@if [ -x scripts/e2e_topup.sh ]; then scripts/e2e_topup.sh; else echo "e2e_topup.sh arrives in M1.10"; fi
+
+smoke: ## Phase 0 acceptance: gateway -> hello-service, trace visible in Tempo/Grafana
+	@scripts/smoke_phase0.sh
+
+db-isolation: ## Verify no service user can connect to another service's database
+	@scripts/check_db_isolation.sh
+
+lint: lint-go lint-contracts ## golangci-lint + spectral (+ ruff once Django exists)
+	@if [ -d services/admin-service ]; then ruff check services/admin-service shared/python; fi
+
+lint-go:
+	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && GOWORK=off golangci-lint run ./...) || exit 1; done
+
+lint-contracts: ## Lint OpenAPI with spectral and validate event JSON Schemas
+	$(SPECTRAL) lint --fail-severity=warn contracts/openapi/*.yaml
+	@node scripts/validate_event_schemas.mjs
+
+gen: ## Generate code from OpenAPI (oapi-codegen) and SQL (sqlc) where configured
+	@for svc in $(GO_SERVICES); do \
+		if [ -f $$svc/oapi-codegen.yaml ] || [ -f $$svc/sqlc.yaml ]; then $(MAKE) -C $$svc gen || exit 1; fi; \
+	done; echo "gen done"
+
+build: ## Build all Go services
+	@for svc in $(GO_SERVICES); do (cd $$svc && GOWORK=off go build ./...) || exit 1; done
+
+images: ## Build all service images
+	$(COMPOSE) build
+
+demo: up migrate seed ## Bring everything up with seed data and print the URLs
+	@echo ""
+	@echo "  Gateway     http://localhost:8080   (TLS: https://localhost:8443)"
+	@echo "  Grafana     http://localhost:3000"
+	@echo "  RabbitMQ    http://localhost:15672"
+	@echo "  Prometheus  http://localhost:9090"

@@ -1,0 +1,40 @@
+server:
+  http_listen_port: 9080
+  log_level: warn
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  # Ship logs of every container of this compose project to Loki.
+  - job_name: docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+        filters:
+          - name: label
+            values: ["com.docker.compose.project=platform"]
+    relabel_configs:
+      - source_labels: [__meta_docker_container_label_com_docker_compose_service]
+        target_label: container
+      - source_labels: [__meta_docker_container_label_com_docker_compose_project]
+        target_label: project
+    pipeline_stages:
+      # Our services and the gateway log JSON; pull out the fixed fields.
+      - json:
+          expressions:
+            level: level
+            service: service
+            trace_id: trace_id
+            request_id: request_id
+            correlation_id: correlation_id
+      - labels:
+          level:
+          service:
+      - structured_metadata:
+          trace_id:
+          request_id:
+          correlation_id:

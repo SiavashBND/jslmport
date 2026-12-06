@@ -1,0 +1,24 @@
+groups:
+  - name: platform
+    rules:
+      - alert: ServiceDown
+        expr: up{job="services"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} is down"
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(http_requests_total{code=~"5.."}[5m]))
+            / sum by (service) (rate(http_requests_total[5m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} 5xx rate above 5%"
+      - alert: OutboxBacklog
+        expr: outbox_pending > 1000
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} outbox has more than 1000 unpublished events"
+      # Provider / stuck-order alerts are added with their metrics in Phase 1.
