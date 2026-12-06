@@ -63,3 +63,28 @@ func TestLoadKeys(t *testing.T) {
 		t.Fatal("public key accepted as private")
 	}
 }
+
+func TestIssueService(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	s, err := NewSigner(key, "iss", "aud", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := s.IssueService("seed", []string{"catalog:write"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := (&auth.Verifier{Keys: s.KeySet(), Issuer: "iss", Audience: "aud"}).Verify(context.Background(), raw)
+	if err != nil || c.Type != auth.TypeService || !c.HasScope("catalog:write") || c.Subject != "svc:seed" {
+		t.Fatalf("claims %+v err %v", c, err)
+	}
+	for _, bad := range []struct {
+		sub    string
+		scopes []string
+		ttl    time.Duration
+	}{{"", []string{"x"}, time.Hour}, {"a", nil, time.Hour}, {"a", []string{"x"}, 48 * time.Hour}} {
+		if _, err := s.IssueService(bad.sub, bad.scopes, bad.ttl); err == nil {
+			t.Errorf("expected error for %+v", bad)
+		}
+	}
+}

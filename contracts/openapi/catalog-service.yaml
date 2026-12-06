@@ -110,7 +110,7 @@ paths:
     post:
       operationId: createProduct
       summary: Create a product (admin)
-      description: Creates a product in `draft` status.
+      description: Creates a product (default status `draft`). `code` is unique; a duplicate returns 409 CONFLICT.
       tags: [catalog-internal]
       security: [{ serviceAuth: [] }]
       requestBody:
@@ -123,6 +123,8 @@ paths:
         '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
         '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
         '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
   /internal/v1/catalog/products/{id}:
     get:
       operationId: getProductInternal
@@ -135,11 +137,15 @@ paths:
         '200':
           description: Product.
           content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
     put:
       operationId: updateProduct
       summary: Update a product (admin)
-      description: Updates fields and/or status; invalidates the product cache.
+      description: >-
+        Replaces the product's fields and status and invalidates the product cache. Status transitions:
+        draft→published|archived, published→archived, archived→draft; others return 409 INVALID_TRANSITION.
       tags: [catalog-internal]
       security: [{ serviceAuth: [] }]
       parameters: [{ $ref: '#/components/parameters/ProductID' }]
@@ -151,8 +157,63 @@ paths:
           description: Updated.
           content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } }
         '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+  /internal/v1/catalog/products/{id}/providers:
+    get:
+      operationId: listProductProviders
+      summary: Provider mappings of a product (provider-engine / admin)
+      description: Reference data only; provider selection logic lives in provider-engine. Sorted by priority (lowest first).
+      tags: [catalog-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ProductID' }]
+      responses:
+        '200':
+          description: Mappings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ProviderMapping' } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+    put:
+      operationId: replaceProductProviders
+      summary: Replace the provider mappings of a product (admin)
+      description: Replaces the whole list atomically.
+      tags: [catalog-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ProductID' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              additionalProperties: false
+              properties:
+                items: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/ProviderMapping' } }
+      responses:
+        '200':
+          description: Mappings after the change.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ProviderMapping' } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
   /healthz:
     get:
       operationId: healthz
@@ -166,7 +227,7 @@ paths:
     get:
       operationId: readyz
       summary: Readiness probe
-      description: Checks the database and the message broker.
+      description: Checks the database and Redis (catalog neither publishes nor consumes events).
       tags: [ops]
       security: []
       responses:
@@ -197,9 +258,9 @@ components:
       type: object
       required: [name_fa, name_prs, name_en]
       properties:
-        name_fa: { type: string }
-        name_prs: { type: string }
-        name_en: { type: string }
+        name_fa: { type: string, minLength: 1, maxLength: 200 }
+        name_prs: { type: string, minLength: 1, maxLength: 200 }
+        name_en: { type: string, minLength: 1, maxLength: 200 }
     Category:
       allOf:
         - $ref: '#/components/schemas/LocalizedName'
@@ -226,12 +287,13 @@ components:
     ProductStatus:
       type: string
       enum: [draft, published, archived]
-    ProductInput:
+    ProductFields:
       allOf:
         - $ref: '#/components/schemas/LocalizedName'
         - type: object
-          required: [category_id, operator_id, type, face_value]
+          required: [code, category_id, operator_id, type, face_value]
           properties:
+            code: { type: string, pattern: '^[A-Z0-9][A-Z0-9_-]{1,63}$', examples: [ROSHAN-AIRTIME-100] }
             category_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
             operator_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
             type: { $ref: '#/components/schemas/ProductType' }
@@ -240,9 +302,13 @@ components:
             validity_days: { type: [integer, 'null'], minimum: 0 }
             status: { $ref: '#/components/schemas/ProductStatus' }
             attributes: { type: object, additionalProperties: true }
+    ProductInput:
+      allOf:
+        - $ref: '#/components/schemas/ProductFields'
+      unevaluatedProperties: false
     Product:
       allOf:
-        - $ref: '#/components/schemas/ProductInput'
+        - $ref: '#/components/schemas/ProductFields'
         - type: object
           required: [id, status, created_at, updated_at]
           properties:
@@ -250,3 +316,12 @@ components:
             operator_code: { type: string }
             created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
             updated_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+    ProviderMapping:
+      type: object
+      required: [provider_code, provider_sku, priority, active]
+      additionalProperties: false
+      properties:
+        provider_code: { type: string, pattern: '^[a-z0-9_-]{2,32}$', examples: [mock] }
+        provider_sku: { type: string, minLength: 1, maxLength: 128 }
+        priority: { type: integer, minimum: 0, maximum: 1000, description: Lower is tried first. }
+        active: { type: boolean }

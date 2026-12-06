@@ -4,16 +4,20 @@
 //	server migrate up      apply migrations
 //	server migrate down N  roll back N migrations
 //	server migrate version
+//	server service-token -sub NAME -scope a,b [-ttl 1h]
+//	                       print a service-account JWT (operator/dev tool)
 package main
 
 import (
 	"context"
 	"crypto/rsa"
+	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -55,6 +59,9 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "service-token" {
+		return serviceToken(args[1:])
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -186,4 +193,38 @@ func migrate(cfg config.Config, args []string) error {
 	}
 	slog.Info("migration status", "version", v, "dirty", dirty)
 	return nil
+}
+
+// serviceToken prints a short-lived service-account token signed with the
+// identity key. It needs only the key file, so it can run inside the
+// container (`docker compose exec identity-service /server service-token …`).
+// Admin service accounts with managed credentials arrive in M1.9.
+func serviceToken(args []string) error {
+	fs := flag.NewFlagSet("service-token", flag.ContinueOnError)
+	sub := fs.String("sub", "", "subject (service account name)")
+	scope := fs.String("scope", "", "comma-separated scopes, e.g. catalog:write")
+	ttl := fs.Duration("ttl", time.Hour, "lifetime (max 24h)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	key, err := token.LoadPrivateKey(env.String("JWT_PRIVATE_KEY_FILE", "/run/secrets/identity_jwt_key"))
+	if err != nil {
+		return fmt.Errorf("jwt key: %w", err)
+	}
+	signer, err := token.NewSigner(key, env.String("JWT_ISSUER", "platform-identity"), env.String("JWT_AUDIENCE", "platform"), time.Minute)
+	if err != nil {
+		return err
+	}
+	var scopes []string
+	for _, s := range strings.Split(*scope, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			scopes = append(scopes, s)
+		}
+	}
+	t, err := signer.IssueService(*sub, scopes, *ttl)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(os.Stdout, t)
+	return err
 }

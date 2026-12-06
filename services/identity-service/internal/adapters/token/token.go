@@ -74,6 +74,35 @@ func (s *Signer) IssueAccess(u domain.User, sessionID uuid.UUID, roles []string)
 }
 
 // KeySet verifies tokens signed by this signer (and previous keys).
+// IssueService signs a service-account token (typ=service) for /internal/*
+// calls. Until admin service accounts arrive (M1.9) it is issued only by the
+// `server service-token` operator command, never over HTTP.
+func (s *Signer) IssueService(subject string, scopes []string, ttl time.Duration) (string, error) {
+	if subject == "" || len(scopes) == 0 || ttl <= 0 || ttl > 24*time.Hour {
+		return "", errors.New("token: service token needs a subject, scopes and a ttl of at most 24h")
+	}
+	now := time.Now()
+	if s.Now != nil {
+		now = s.Now()
+	}
+	claims := auth.Claims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        uuid.NewString(),
+			Issuer:    s.Issuer,
+			Subject:   "svc:" + subject,
+			Audience:  jwt.ClaimStrings{s.Audience},
+			IssuedAt:  jwt.NewNumericDate(now),
+			NotBefore: jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+		},
+		Type:  auth.TypeService,
+		Scope: scopes,
+	}
+	t := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	t.Header["kid"] = s.kid
+	return t.SignedString(s.key)
+}
+
 func (s *Signer) KeySet() auth.StaticKeySet {
 	ks := auth.StaticKeySet{s.kid: &s.key.PublicKey}
 	for kid, k := range s.extra {

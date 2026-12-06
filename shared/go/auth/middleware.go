@@ -58,13 +58,17 @@ func Middleware(v *Verifier, revoked RevocationCheck, allowed ...string) func(ht
 	}
 }
 
-// RequireScope allows only service tokens carrying scope.
-func RequireScope(scope string) func(http.Handler) http.Handler {
+// RequireScope allows only service tokens carrying at least one of scopes.
+func RequireScope(scopes ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			c := ClaimsFrom(r.Context())
-			if c == nil || c.Type != TypeService || !c.HasScope(scope) {
-				apperr.Write(w, r, apperr.Forbidden("missing scope "+scope))
+			ok := false
+			for _, s := range scopes {
+				ok = ok || (c != nil && c.Type == TypeService && c.HasScope(s))
+			}
+			if !ok {
+				apperr.Write(w, r, apperr.Forbidden("requires a service token with scope "+strings.Join(scopes, " or ")))
 				return
 			}
 			next.ServeHTTP(w, r)
