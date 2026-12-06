@@ -12,12 +12,19 @@ import (
 	"github.com/siavashbnd/jslmport/services/hello-service/internal/adapters/http"
 	"github.com/siavashbnd/jslmport/services/hello-service/internal/app"
 	"github.com/siavashbnd/jslmport/services/hello-service/internal/config"
+	"github.com/siavashbnd/jslmport/shared/go/env"
 	"github.com/siavashbnd/jslmport/shared/go/logger"
 	"github.com/siavashbnd/jslmport/shared/go/otelx"
 	"github.com/siavashbnd/jslmport/shared/go/server"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		if err := server.Probe(env.String("HTTP_ADDR", ":8100")); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("fatal", "error", err)
 		os.Exit(1)

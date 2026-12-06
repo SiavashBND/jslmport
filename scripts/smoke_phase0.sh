@@ -30,6 +30,12 @@ curl -fsSk "https://localhost:8443/api/v1/hello" >/dev/null && pass "TLS on :844
 code=$(curl -s -o /dev/null -w '%{http_code}' "$GW/internal/v1/anything")
 [ "$code" = 404 ] && pass "/internal/* not exposed by gateway" || fail "/internal returned $code"
 
+# Broker: authenticated access and the platform.events exchange.
+MQ_USER=$(grep -E '^RABBITMQ_USER=' "$(dirname "$0")/../.env" | cut -d= -f2-)
+MQ_PASS=$(grep -E '^RABBITMQ_PASSWORD=' "$(dirname "$0")/../.env" | cut -d= -f2-)
+curl -fsS -u "$MQ_USER:$MQ_PASS" "http://localhost:15672/api/exchanges/%2F/platform.events" | grep -q '"type":"topic"' \
+  && pass "RabbitMQ: service credentials work, platform.events exchange exists" || fail "RabbitMQ auth or exchange missing"
+
 echo "  … waiting for trace $trace_id in Tempo"
 for i in $(seq 1 30); do
   if out=$(curl -fsS "$TEMPO/api/traces/$trace_id" 2>/dev/null) && [[ "$out" == *hello-service* ]]; then

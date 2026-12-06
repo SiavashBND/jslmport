@@ -44,6 +44,30 @@ make lint-contracts
 
 پیاده‌سازی Go: `shared/go/apperr`. Django باید همین شکل را برگرداند.
 
+## identity-service (M1.1)
+
+قرارداد: [`identity-service.yaml`](../../contracts/openapi/identity-service.yaml)، طراحی: [ADR-0006](../architecture/adr-0006-authentication.md).
+
+```bash
+# ۱) درخواست کد (۲۰۲؛ ارسال مجدد بعد از ۶۰ ثانیه)
+curl -X POST localhost:8080/api/v1/auth/otp/request -d '{"phone":"09121234567"}'
+# ۲) در dev کد از صندوق mock SMS خوانده می‌شود (فقط پورت داخلی سرویس، نه Gateway)
+curl -G localhost:8101/internal/v1/dev/sms/last --data-urlencode phone=+989121234567
+# ۳) ورود/ثبت‌نام
+curl -X POST localhost:8080/api/v1/auth/otp/verify \
+  -d '{"phone":"+989121234567","code":"123456","device":{"device_id":"d1","platform":"android"}}'
+```
+
+| کد خطا | HTTP | معنی |
+|---|---|---|
+| `OTP_INVALID` | 422 | کد اشتباه (`details.attempts_left`) |
+| `OTP_EXPIRED` | 422 | کدی وجود ندارد یا منقضی شده |
+| `OTP_ATTEMPTS_EXCEEDED` | 422 | ۵ تلاش ناموفق؛ کد باطل شد |
+| `COUNTRY_NOT_SUPPORTED` | 422 | شماره خارج از ایران/افغانستان |
+| `RATE_LIMITED` | 429 | با هدر `Retry-After` و `details.retry_after` |
+| `USER_BLOCKED` | 403 | کاربر مسدود است |
+| `INVALID_REFRESH_TOKEN` / `REFRESH_TOKEN_REUSED` | 401 | توکن نامعتبر / استفاده مجدد (session باطل شد) |
+
 ## پورت‌ها (dev)
 
 | سرویس | پورت |

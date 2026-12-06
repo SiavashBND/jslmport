@@ -15,6 +15,7 @@ tags:
   - name: auth
   - name: users
   - name: profiles
+  - name: dev
   - name: ops
 security:
   - bearerAuth: []
@@ -222,6 +223,33 @@ paths:
                         alg: { type: string, const: RS256 }
                         n: { type: string }
                         e: { type: string }
+  /internal/v1/dev/sms/last:
+    get:
+      operationId: devLastSms
+      summary: Last mock SMS sent to a phone (dev only)
+      description: |
+        Exists only when SMS_PROVIDER=mock outside staging/prod. Lets developers
+        and E2E tests read OTP codes. Internal network only (the gateway blocks /internal).
+      tags: [dev]
+      security: []
+      parameters:
+        - name: phone
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Message.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [phone, text, sent_at]
+                properties:
+                  phone: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+                  text: { type: string }
+                  sent_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
   /healthz:
     get:
       operationId: healthz
@@ -283,10 +311,9 @@ components:
         status: { type: string, enum: [active, blocked] }
         country_code: { type: string, examples: [IR] }
         created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
-    ProfileInput:
+    ProfileFields:
       type: object
       required: [language]
-      additionalProperties: false
       properties:
         full_name: { type: string, maxLength: 200 }
         language: { type: string, enum: [fa, prs, en] }
@@ -295,17 +322,20 @@ components:
           properties:
             sms: { type: boolean }
             push: { type: boolean }
+    ProfileInput:
+      allOf:
+        - $ref: '#/components/schemas/ProfileFields'
+      unevaluatedProperties: false
     Profile:
       allOf:
-        - $ref: '#/components/schemas/ProfileInput'
+        - $ref: '#/components/schemas/ProfileFields'
         - type: object
           required: [user_id]
           properties:
             user_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
-    AddressInput:
+    AddressFields:
       type: object
       required: [country_code, city, line1]
-      additionalProperties: false
       properties:
         label: { type: string, maxLength: 64 }
         country_code: { type: string, enum: [IR, AF] }
@@ -313,9 +343,13 @@ components:
         city: { type: string }
         line1: { type: string }
         postal_code: { type: string }
+    AddressInput:
+      allOf:
+        - $ref: '#/components/schemas/AddressFields'
+      unevaluatedProperties: false
     Address:
       allOf:
-        - $ref: '#/components/schemas/AddressInput'
+        - $ref: '#/components/schemas/AddressFields'
         - type: object
           required: [id, created_at]
           properties:

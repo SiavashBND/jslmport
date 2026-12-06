@@ -16,7 +16,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/siavashbnd/jslmport/shared/go/idempotency"
-	"github.com/siavashbnd/jslmport/shared/go/internal/testinfra"
+	"github.com/siavashbnd/jslmport/shared/go/testinfra"
 )
 
 func TestPostgresAndRedisStore(t *testing.T) {

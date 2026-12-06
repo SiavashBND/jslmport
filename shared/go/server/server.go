@@ -5,8 +5,10 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -62,4 +64,24 @@ func Run(ctx context.Context, log *slog.Logger, srv *http.Server) error {
 	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	return srv.Shutdown(sctx)
+}
+
+// Probe is the container healthcheck (`server healthcheck`): it GETs
+// http://127.0.0.1<port>/readyz, where port comes from addr (e.g. ":8101").
+// Distroless images have no curl, so the service binary probes itself.
+func Probe(addr string) error {
+	port := addr
+	if i := strings.LastIndex(addr, ":"); i >= 0 {
+		port = addr[i:]
+	}
+	c := &http.Client{Timeout: 3 * time.Second}
+	resp, err := c.Get("http://127.0.0.1" + port + "/readyz") //nolint:noctx // short-lived CLI probe
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("readyz returned %d", resp.StatusCode)
+	}
+	return nil
 }

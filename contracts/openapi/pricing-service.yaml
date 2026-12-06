@@ -196,10 +196,9 @@ components:
       description: Decimal rate as a string (numeric(20,8)) — never a float.
       pattern: '^[0-9]+(\.[0-9]{1,8})?$'
       examples: ['5250.00000000']
-    FxRateInput:
+    FxRateFields:
       type: object
       required: [base, quote, rate, source, valid_from, valid_until]
-      additionalProperties: false
       properties:
         base: { $ref: './components/common.yaml#/components/schemas/Currency' }
         quote: { $ref: './components/common.yaml#/components/schemas/Currency' }
@@ -207,19 +206,22 @@ components:
         source: { type: string, minLength: 1, examples: [manual:treasury] }
         valid_from: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
         valid_until: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+    FxRateInput:
+      allOf:
+        - $ref: '#/components/schemas/FxRateFields'
+      unevaluatedProperties: false
     FxRate:
       allOf:
-        - $ref: '#/components/schemas/FxRateInput'
+        - $ref: '#/components/schemas/FxRateFields'
         - type: object
           required: [id, recorded_at]
           properties:
             id: { $ref: './components/common.yaml#/components/schemas/UUID' }
             recorded_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
             created_by: { type: string }
-    PricingRuleInput:
+    PricingRuleFields:
       type: object
       required: [scope, margin_bps, priority, active, valid_from]
-      additionalProperties: false
       properties:
         scope: { type: string, enum: [global, country, operator, product] }
         scope_ref: { type: [string, 'null'] }
@@ -229,9 +231,13 @@ components:
         active: { type: boolean }
         valid_from: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
         valid_until: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+    PricingRuleInput:
+      allOf:
+        - $ref: '#/components/schemas/PricingRuleFields'
+      unevaluatedProperties: false
     PricingRule:
       allOf:
-        - $ref: '#/components/schemas/PricingRuleInput'
+        - $ref: '#/components/schemas/PricingRuleFields'
         - type: object
           required: [id]
           properties:

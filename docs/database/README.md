@@ -31,6 +31,22 @@
 | `processed_events` | `rabbitmq.ProcessedEventsSchema` | حذف تکرار در مصرف‌کننده |
 | `idempotency_keys` | `idempotency.PostgresSchema` | ذخیره پاسخ درخواست‌های idempotent (+ کش Redis) |
 
+## identity (M1.1)
+
+Migrationها: `services/identity-service/migrations` — در شروع سرویس (`MIGRATE_ON_START=true`) یا با `make -C services/identity-service migrate-up` اجرا می‌شوند.
+
+| جدول | توضیح |
+|---|---|
+| `users` | `phone_e164` یکتا، `status` (`active`/`blocked`)، `country_code` |
+| `roles`, `permissions`, `role_permissions`, `user_roles` | نقش‌های `customer`, `superadmin`, `ops`, `finance`, `support` (seed در `0002`) |
+| `devices` | یکتا روی (`user_id`, `device_id`) |
+| `sessions` | یک session برای هر ورود؛ `revoked_at` |
+| `refresh_tokens` | فقط هش SHA-256؛ `used_at` برای rotation و reuse detection |
+| `outbox` | رویداد `UserRegistered` |
+| schema `profile`: `profiles`, `addresses` | مرز مالکیت ماژول پروفایل؛ هیچ FK به جداول `public` ندارد تا بعداً قابل جداسازی باشد |
+
+OTP و rate limit فقط در Redis هستند (`otp:{phone}`، `rl:*`، `revoked:sid:*`)؛ هیچ کد OTP در DB ذخیره نمی‌شود.
+
 ## قواعد
 
 - پول: `BIGINT` + ستون ارز؛ نرخ: `numeric(20,8)` ([ADR-0004](../architecture/adr-0004-money-model.md)).

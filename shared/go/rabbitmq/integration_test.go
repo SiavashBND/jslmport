@@ -15,10 +15,10 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/siavashbnd/jslmport/shared/go/events"
-	"github.com/siavashbnd/jslmport/shared/go/internal/testinfra"
 	"github.com/siavashbnd/jslmport/shared/go/outbox"
 	"github.com/siavashbnd/jslmport/shared/go/pgxutil"
 	"github.com/siavashbnd/jslmport/shared/go/rabbitmq"
+	"github.com/siavashbnd/jslmport/shared/go/testinfra"
 )
 
 // Outbox row -> relay -> RabbitMQ (confirms) -> consumer -> processed_events,

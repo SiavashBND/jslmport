@@ -25,5 +25,6 @@
 | [0003](adr-0003-transactional-outbox.md) | Transactional Outbox و مصرف Idempotent |
 | [0004](adr-0004-money-model.md) | مدل پول |
 | [0005](adr-0005-observability-stack.md) | پشته Observability |
+| [0006](adr-0006-authentication.md) | احراز هویت: OTP، JWT (RS256)، refresh token چرخشی |
 
 ADR جدید: `docs/architecture/adr-NNNN-<slug>.md` با بخش‌های «زمینه / تصمیم / پیامدها».

@@ -11,11 +11,11 @@ scrape_configs:
       - targets: ["localhost:9090"]
 
   # Go services: every service exposes GET /metrics on its HTTP port.
-  # Phase 1 services are appended here (identity-service:8101, ...).
+  # Phase 1 services are appended here as they are built.
   - job_name: services
     metrics_path: /metrics
     static_configs:
-      - targets: ["hello-service:8100"]
+      - targets: ["hello-service:8100", "identity-service:8101"]
     relabel_configs:
       - source_labels: [__address__]
         regex: "([^:]+):.*"

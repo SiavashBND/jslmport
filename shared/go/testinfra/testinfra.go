@@ -1,6 +1,6 @@
 //go:build integration
 
-// Package testinfra starts real Postgres / RabbitMQ / Redis containers for
+// Package testinfra (build tag "integration") starts real Postgres / RabbitMQ / Redis containers for
 // integration tests (testcontainers-go).
 package testinfra
 
@@ -76,4 +76,24 @@ func Redis(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return ep
+}
+
+// PostgresDSN starts PostgreSQL 16 and returns its DSN (for services that run
+// their own migrations).
+func PostgresDSN(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	c, err := tcpostgres.Run(ctx, "postgres:16-alpine",
+		tcpostgres.WithDatabase("test"), tcpostgres.WithUsername("test"), tcpostgres.WithPassword("test"),
+		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
+			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
+	if err != nil {
+		t.Fatalf("start postgres: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Terminate(context.Background()) })
+	dsn, err := c.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dsn
 }
