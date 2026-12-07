@@ -47,6 +47,17 @@ Migrationها: `services/identity-service/migrations` — در شروع سروی
 
 OTP و rate limit فقط در Redis هستند (`otp:{phone}`، `rl:*`، `revoked:sid:*`)؛ هیچ کد OTP در DB ذخیره نمی‌شود.
 
+## catalog (M1.2)
+
+| جدول | توضیح |
+|---|---|
+| `categories` | `airtime`، `data-bundles` (داده مرجع در migration `0002`) |
+| `operators` | اپراتورهای افغانستان با پیش‌شماره‌های E.164 (`{+9379,+9372}`)؛ غیرفعال‌سازی با `active = false`، هرگز حذف نمی‌شوند. **فهرست نهایی باید با تأمین‌کننده تأیید شود.** |
+| `products` | `code` یکتا، `face_value` + `face_currency` (ارز کشور اپراتور، AFN)، `status` با چرخه draft → published → archived → draft، ستون `version` |
+| `product_provider_map` | نگاشت محصول به SKU تأمین‌کننده با `priority`؛ فقط داده مرجع برای provider-engine |
+
+کش: خواندنی‌های عمومی در Redis با کلید `catalog:v{gen}:…` و TTL پنج دقیقه. هر تغییر محصول `catalog:cache:gen` را یک واحد بالا می‌برد و همه کلیدهای قبلی بلافاصله بی‌اثر می‌شوند. اگر Redis در دسترس نباشد، پاسخ از Postgres داده می‌شود.
+
 ## قواعد
 
 - پول: `BIGINT` + ستون ارز؛ نرخ: `numeric(20,8)` ([ADR-0004](../architecture/adr-0004-money-model.md)).

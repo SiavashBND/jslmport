@@ -68,6 +68,20 @@ curl -X POST localhost:8080/api/v1/auth/otp/verify \
 | `USER_BLOCKED` | 403 | کاربر مسدود است |
 | `INVALID_REFRESH_TOKEN` / `REFRESH_TOKEN_REUSED` | 401 | توکن نامعتبر / استفاده مجدد (session باطل شد) |
 
+## catalog-service (M1.2)
+
+قرارداد: [`catalog-service.yaml`](../../contracts/openapi/catalog-service.yaml).
+
+```bash
+curl -G localhost:8080/api/v1/catalog/operators/detect --data-urlencode msisdn=0791234567   # -> ROSHAN
+curl "localhost:8080/api/v1/catalog/products?operator=ROSHAN&type=data_bundle&limit=20"     # ارزان به گران، cursor-based
+```
+
+- شماره گیرنده در هر قالب رایج پذیرفته می‌شود (`+9379…`، `0093…`، `079…`، ارقام فارسی). شماره غیرافغانستانی ← 400، پیش‌شماره ناشناخته ← 422 `OPERATOR_NOT_DETECTED`.
+- `/internal/v1/catalog/*` فقط با **توکن سرویس** (`typ=service`): خواندن با scope `catalog:read`، نوشتن با `catalog:write`؛ scope `admin` هر دو را دارد. کد تکراری ← 409، انتقال وضعیت نامجاز ← 409 `INVALID_TRANSITION`، اپراتور/دسته ناموجود ← 422.
+- توکن سرویس تا M1.9 فقط با دستور اپراتوری صادر می‌شود:
+  `docker compose … exec identity-service /server service-token -sub NAME -scope catalog:write -ttl 10m`
+
 ## پورت‌ها (dev)
 
 | سرویس | پورت |

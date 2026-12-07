@@ -4,4 +4,5 @@ use (
 	./shared/go
 	./services/hello-service
 	./services/identity-service
+	./services/catalog-service
 )

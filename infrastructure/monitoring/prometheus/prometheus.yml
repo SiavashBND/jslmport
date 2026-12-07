@@ -15,7 +15,7 @@ scrape_configs:
   - job_name: services
     metrics_path: /metrics
     static_configs:
-      - targets: ["hello-service:8100", "identity-service:8101"]
+      - targets: ["hello-service:8100", "identity-service:8101", "catalog-service:8102"]
     relabel_configs:
       - source_labels: [__address__]
         regex: "([^:]+):.*"

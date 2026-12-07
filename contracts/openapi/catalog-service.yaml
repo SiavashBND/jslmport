@@ -49,6 +49,7 @@ paths:
                 required: [items]
                 properties:
                   items: { type: array, items: { $ref: '#/components/schemas/Operator' } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
   /api/v1/catalog/operators/detect:
     get:
       operationId: detectOperator
@@ -94,6 +95,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: '#/components/schemas/Product' } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
   /api/v1/catalog/products/{id}:
     get:
       operationId: getProduct

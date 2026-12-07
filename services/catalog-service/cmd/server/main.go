@@ -1,0 +1,144 @@
+// Command server runs catalog-service.
+//
+//	server                 serve HTTP
+//	server migrate up      apply migrations
+//	server migrate down N  roll back N migrations
+//	server migrate version
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+
+	"github.com/redis/go-redis/extra/redisotel/v9"
+	"github.com/redis/go-redis/v9"
+
+	httpadapter "github.com/siavashbnd/jslmport/services/catalog-service/internal/adapters/http"
+	"github.com/siavashbnd/jslmport/services/catalog-service/internal/adapters/postgres"
+	"github.com/siavashbnd/jslmport/services/catalog-service/internal/adapters/rediscache"
+	"github.com/siavashbnd/jslmport/services/catalog-service/internal/app"
+	"github.com/siavashbnd/jslmport/services/catalog-service/internal/config"
+	"github.com/siavashbnd/jslmport/services/catalog-service/migrations"
+	"github.com/siavashbnd/jslmport/shared/go/auth"
+	"github.com/siavashbnd/jslmport/shared/go/env"
+	"github.com/siavashbnd/jslmport/shared/go/health"
+	"github.com/siavashbnd/jslmport/shared/go/logger"
+	"github.com/siavashbnd/jslmport/shared/go/migrator"
+	"github.com/siavashbnd/jslmport/shared/go/otelx"
+	"github.com/siavashbnd/jslmport/shared/go/pgxutil"
+	"github.com/siavashbnd/jslmport/shared/go/server"
+)
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		if err := server.Probe(env.String("HTTP_ADDR", ":8102")); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if err := run(os.Args[1:]); err != nil {
+		slog.Error("fatal", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	log := logger.New(cfg.ServiceName, cfg.LogLevel, os.Stdout)
+	slog.SetDefault(log)
+
+	if len(args) > 0 && args[0] == "migrate" {
+		return migrate(cfg, args[1:])
+	}
+	if cfg.MigrateOnStart {
+		if err := migrator.Up(migrations.FS, cfg.DatabaseURL); err != nil {
+			return err
+		}
+		log.Info("migrations applied")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	shutdownTracing, err := otelx.Setup(ctx, otelx.Config{
+		ServiceName: cfg.ServiceName, ServiceVersion: cfg.Version, Environment: cfg.Environment,
+		Endpoint: cfg.OTLPEndpoint, SampleRatio: cfg.SampleRatio,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = shutdownTracing(context.Background()) }()
+
+	pool, err := pgxutil.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+	defer pool.Close()
+
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword})
+	if err := redisotel.InstrumentTracing(rdb); err != nil {
+		return err
+	}
+	defer rdb.Close()
+
+	// Manual dependency injection.
+	svc := &app.Service{
+		Repo:  postgres.New(pool),
+		Cache: &rediscache.Cache{Client: rdb, TTL: cfg.CacheTTL},
+		Log:   log,
+	}
+	handler := &httpadapter.Handler{
+		Svc: svc,
+		Verifier: &auth.Verifier{
+			Keys:   &auth.RemoteKeySet{URL: cfg.JWKSURL},
+			Issuer: cfg.JWTIssuer, Audience: cfg.JWTAudience,
+		},
+	}
+
+	router := server.NewRouter(log, map[string]health.Checker{
+		"postgres": pool.Ping,
+		"redis":    func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
+	})
+	handler.Routes(router)
+	return server.Run(ctx, log, server.New(cfg.HTTPAddr, router))
+}
+
+func migrate(cfg config.Config, args []string) error {
+	cmd := "up"
+	if len(args) > 0 {
+		cmd = args[0]
+	}
+	switch cmd {
+	case "up":
+		if err := migrator.Up(migrations.FS, cfg.DatabaseURL); err != nil {
+			return err
+		}
+	case "down":
+		n := 1
+		if len(args) > 1 {
+			if v, err := strconv.Atoi(args[1]); err == nil {
+				n = v
+			}
+		}
+		if err := migrator.Down(migrations.FS, cfg.DatabaseURL, n); err != nil {
+			return err
+		}
+	case "version":
+	default:
+		return fmt.Errorf("unknown migrate command %q (up|down N|version)", cmd)
+	}
+	v, dirty, err := migrator.Version(migrations.FS, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	slog.Info("migration status", "version", v, "dirty", dirty)
+	return nil
+}
