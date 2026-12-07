@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # M1.3 smoke test: a logged-in user gets a price in toman for a real catalog
 # product; the quote is single-use and the internal API needs a service token.
-# Run after `make seed`. Uses one OTP request (gateway limit: 5/min per IP).
+# Run after `make seed`. Logs in directly against identity-service (the
+# gateway OTP limit is exercised by smoke_identity.sh); pricing goes through the gateway.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 GW=${GW:-http://localhost:8080}
@@ -18,9 +19,9 @@ echo "pricing-service smoke test"
 # shellcheck disable=SC2016  # expanded inside the redis container
 $COMPOSE exec -T redis sh -c 'redis-cli --no-auth-warning -a "$REDIS_PASSWORD" --scan --pattern "rl:otp-*:ip:*" | xargs -r redis-cli --no-auth-warning -a "$REDIS_PASSWORD" del' >/dev/null 2>&1 || true
 phone="+98912$(printf '%07d' $((RANDOM * 32768 + RANDOM)) | cut -c1-7)"
-curl -fsS -X POST "$GW/api/v1/auth/otp/request" -H 'content-type: application/json' -d "{\"phone\":\"$phone\"}" >/dev/null
+curl -fsS -X POST "$IDENTITY/api/v1/auth/otp/request" -H 'content-type: application/json' -d "{\"phone\":\"$phone\"}" >/dev/null
 otp=$(curl -fsS -G "$IDENTITY/internal/v1/dev/sms/last" --data-urlencode "phone=$phone" | json "['text']" | grep -oE '[0-9]{6}' | head -1)
-access=$(curl -fsS -X POST "$GW/api/v1/auth/otp/verify" -H 'content-type: application/json' \
+access=$(curl -fsS -X POST "$IDENTITY/api/v1/auth/otp/verify" -H 'content-type: application/json' \
   -d "{\"phone\":\"$phone\",\"code\":\"$otp\",\"device\":{\"device_id\":\"smoke\",\"platform\":\"web\"}}" | json "['access_token']")
 pass "logged in as ${phone:0:6}***${phone: -4}"
 
