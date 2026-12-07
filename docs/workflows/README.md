@@ -18,6 +18,7 @@ make lint      # golangci-lint + spectral + اعتبارسنجی اسکیمای 
 | آدرس | |
 |---|---|
 | http://localhost:8080/api/v1/hello | Gateway → hello-service |
+| http://localhost:8080/demo/ | دموی وب (فقط dev): ورود با OTP → تشخیص اپراتور → بسته‌ها → قیمت تومانی. کد OTP در dev از صندوق پیامک آزمایشی: `curl -G localhost:8101/internal/v1/dev/sms/last --data-urlencode phone=+98912…` |
 | https://localhost:8443 | Gateway با TLS (گواهی self-signed) |
 | http://localhost:8080/api/v1/auth/otp/request | Gateway → identity-service ([ADR-0006](../architecture/adr-0006-authentication.md)) |
 | http://localhost:8101/internal/v1/dev/sms/last?phone= | صندوق mock SMS (فقط dev، از Gateway در دسترس نیست) |

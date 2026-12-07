@@ -111,6 +111,7 @@ services:
       - ../gateway/nginx.conf:/etc/nginx/nginx.conf:ro
       - ../gateway/conf.d:/etc/nginx/conf.d:ro
       - ../gateway/certs:/etc/nginx/certs:ro
+      - ../../scripts/demo-app:/usr/share/nginx/demo:ro   # dev-only demo page (/demo/)
     ports:
       - "8080:8080"
       - "8443:8443"
