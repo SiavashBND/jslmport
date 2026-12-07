@@ -145,3 +145,6 @@ components:
     Unready:
       description: A dependency is unavailable.
       content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } }
+    ServiceUnavailable:
+      description: A dependency needed for this request is unavailable; retry later (e.g. CATALOG_UNAVAILABLE).
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }

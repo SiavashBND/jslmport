@@ -7,8 +7,8 @@ Docker (+ compose v2)، Go 1.26، Python 3.13، Node 22 (فقط برای spectra
 
 ```bash
 make up        # .env و گواهی dev را می‌سازد و کل استک را بالا می‌آورد
-make seed      # بسته‌های نمونه (و در ادامه نرخ ارز) — قبل از make smoke
-make smoke     # معیار پذیرش فاز ۰ + جریان identity و catalog (بین دو اجرا ~۱ دقیقه صبر کنید)
+make seed      # بسته‌های نمونه + نرخ ارز و قانون قیمت نمونه — قبل از make smoke
+make smoke     # معیار پذیرش فاز ۰ + جریان identity، catalog و pricing (بین دو اجرا ~۱ دقیقه صبر کنید)
 make db-isolation
 make test      # unit
 make test-int  # integration با testcontainers (Postgres/Redis/RabbitMQ واقعی)
@@ -53,4 +53,5 @@ make lint      # golangci-lint + spectral + اعتبارسنجی اسکیمای 
 | فاز ۰ (M0.1–M0.6) | ✅ انجام شد — `make smoke` سبز |
 | M1.1 identity-service | ✅ OTP، JWT/JWKS، refresh rotation، profile، mock SMS — `make smoke` سبز |
 | M1.2 catalog-service | ✅ اپراتورها، تشخیص اپراتور، بسته‌ها، کش Redis، seed — `make smoke` سبز |
-| M1.3 pricing-service | در حال ساخت |
+| M1.3 pricing-service | ✅ نرخ ارز، قوانین قیمت، quote ده‌دقیقه‌ای یک‌بارمصرف، seed — `make smoke` سبز |
+| M1.4 order-service | منتظر تأیید |

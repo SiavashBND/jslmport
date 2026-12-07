@@ -58,6 +58,17 @@ OTP و rate limit فقط در Redis هستند (`otp:{phone}`، `rl:*`، `revoke
 
 کش: خواندنی‌های عمومی در Redis با کلید `catalog:v{gen}:…` و TTL پنج دقیقه. هر تغییر محصول `catalog:cache:gen` را یک واحد بالا می‌برد و همه کلیدهای قبلی بلافاصله بی‌اثر می‌شوند. اگر Redis در دسترس نباشد، پاسخ از Postgres داده می‌شود.
 
+## pricing (M1.3)
+
+| جدول | توضیح |
+|---|---|
+| `fx_rates` | فقط افزودنی (هیچ update/delete). `rate numeric(20,8)`، `source` و بازه `valid_from`/`valid_until` اجباری (CHECK). نرخ جاری = آخرین نرخ ثبت‌شده‌ای که الان معتبر است. |
+| `pricing_rules` | `scope` (`global`/`country`/`operator`/`product`) + `scope_ref`، `margin_bps`، `discount_bps`، `fixed_fee` + `fee_currency` (هر دو یا هیچ‌کدام)، `priority` (عدد کمتر = مقدم)، بازه اعتبار |
+| `quotes` | Snapshot کامل: محصول (`product jsonb`)، `face_value`، نرخ (`fx_rate_id` + `fx_rate`)، `rule_id`، `breakdown jsonb`، مبلغ نهایی؛ `expires_at` (۱۰ دقیقه)، `consumed_at` و `consumed_by_order_id` (UNIQUE) برای یک‌بار مصرف |
+
+محاسبه با `math/big.Rat` (بدون float) و گرد کردن half-up در هر مرحله؛ همیشه `پایه + حاشیه + کارمزد − تخفیف + گرد کردن = جمع`. جمع IRR به بالا تا مضرب `ROUND_IRR_TO` (پیش‌فرض ۱۰۰۰ ریال). از میان قوانین معتبر فقط یک قانون اعمال می‌شود: خاص‌ترین scope (product > operator > country > global)، سپس کمترین `priority`، سپس جدیدترین.
+pricing داده محصول را از API عمومی catalog می‌خواند (نه از DB آن)؛ اگر catalog در دسترس نباشد 503 `CATALOG_UNAVAILABLE` می‌دهد و هرگز قیمت حدسی صادر نمی‌کند.
+
 ## قواعد
 
 - پول: `BIGINT` + ستون ارز؛ نرخ: `numeric(20,8)` ([ADR-0004](../architecture/adr-0004-money-model.md)).

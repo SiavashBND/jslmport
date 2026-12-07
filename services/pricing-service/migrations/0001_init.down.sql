@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS quotes;
+DROP TABLE IF EXISTS pricing_rules;
+DROP TABLE IF EXISTS fx_rates;

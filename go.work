@@ -5,4 +5,5 @@ use (
 	./services/hello-service
 	./services/identity-service
 	./services/catalog-service
+	./services/pricing-service
 )

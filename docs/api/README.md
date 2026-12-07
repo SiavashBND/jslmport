@@ -82,6 +82,28 @@ curl "localhost:8080/api/v1/catalog/products?operator=ROSHAN&type=data_bundle&li
 - توکن سرویس تا M1.9 فقط با دستور اپراتوری صادر می‌شود:
   `docker compose … exec identity-service /server service-token -sub NAME -scope catalog:write -ttl 10m`
 
+## pricing-service (M1.3)
+
+قرارداد: [`pricing-service.yaml`](../../contracts/openapi/pricing-service.yaml).
+
+```bash
+curl localhost:8080/api/v1/pricing/rates
+curl -X POST localhost:8080/api/v1/pricing/quote -H "Authorization: Bearer $ACCESS" \
+  -H 'content-type: application/json' -d '{"product_id":"…","pay_currency":"IRR"}'
+```
+
+- Quote فقط برای کاربر واردشده (access token)، ۱۰ دقیقه معتبر، با `breakdown` کامل (قیمت پایه، نرخ + منبع، حاشیه، کارمزد، تخفیف، گرد کردن، جمع).
+- `POST /internal/v1/pricing/quotes/{id}/consume` با scope `pricing:consume` (order-service): idempotent روی `order_id` — همان سفارش دوباره ← 200 با همان quote؛ سفارش دیگر ← 409 `QUOTE_ALREADY_CONSUMED`؛ منقضی ← 422 `QUOTE_EXPIRED`؛ کاربر دیگر ← 422 `QUOTE_USER_MISMATCH`.
+- ثبت نرخ و قانون با scope `pricing:write` (یا `admin`)؛ نرخ بدون منبع یا بازه اعتبار ← 400.
+
+| کد خطا | HTTP | معنی |
+|---|---|---|
+| `PRODUCT_UNAVAILABLE` | 422 | محصول وجود ندارد یا منتشر نشده |
+| `FX_RATE_UNAVAILABLE` | 422 | نرخ معتبری برای این جفت ارز ثبت نشده |
+| `PAY_CURRENCY_NOT_SUPPORTED` | 422 | در MVP فقط `IRR` |
+| `PRICING_RULE_INVALID` | 422 | قانون قیمت قابل اعمال نیست (مثلاً ارز کارمزد ≠ ارز پرداخت) |
+| `CATALOG_UNAVAILABLE` | 503 | catalog در دسترس نیست؛ دوباره تلاش کنید |
+
 ## پورت‌ها (dev)
 
 | سرویس | پورت |
