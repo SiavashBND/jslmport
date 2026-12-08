@@ -22,3 +22,32 @@ if [ ! -f "$secrets/identity-jwt.pem" ]; then
   chmod 644 "$secrets/identity-jwt.pem"   # read by the distroless nonroot user (dev only)
   echo "generated dev JWT signing key in $secrets"
 fi
+
+# Service accounts (client credentials for service-to-service calls).
+# Each client gets a random secret file (mounted only into that service);
+# identity-service receives a registry holding only SHA-256 hashes.
+# Add a line here when a new service needs to call another one.
+clients=(
+  "order-service pricing:consume,pricing:read"
+)
+mkdir -p "$secrets"
+registry="{\"clients\":["
+sep=""
+for entry in "${clients[@]}"; do
+  id=${entry%% *}
+  scopes=${entry#* }
+  f="$secrets/svc-$id.secret"
+  if [ ! -f "$f" ]; then
+    openssl rand -hex 32 | tr -d '\n' > "$f"
+    chmod 644 "$f"   # read by the distroless nonroot user (dev only)
+    echo "generated dev service-account secret for $id"
+  fi
+  hash=$(tr -d '\n' < "$f" | openssl dgst -sha256 -r | cut -d' ' -f1)
+  IFS=, read -r -a scope_list <<< "$scopes"
+  scopes_json=$(printf '"%s",' "${scope_list[@]}")
+  registry+="$sep{\"id\":\"$id\",\"secret_sha256\":\"$hash\",\"scopes\":[${scopes_json%,}]}"
+  sep=","
+done
+registry+="]}"
+printf '%s\n' "$registry" > "$secrets/service-clients.json"
+chmod 644 "$secrets/service-clients.json"

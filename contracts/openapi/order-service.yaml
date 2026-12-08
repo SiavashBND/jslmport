@@ -27,8 +27,14 @@ paths:
       summary: Create an order from a quote
       description: |
         Consumes the quote (single use) and snapshots product and price.
-        Errors: 422 QUOTE_EXPIRED, 409 QUOTE_ALREADY_CONSUMED, 422 MSISDN_OPERATOR_MISMATCH.
-        Repeating with the same Idempotency-Key returns the same order.
+        The recipient must be an Afghan mobile number whose operator (detected
+        by catalog-service) is the product's operator.
+        Errors: 400 VALIDATION_ERROR, 422 QUOTE_NOT_FOUND, 422 QUOTE_EXPIRED,
+        409 QUOTE_ALREADY_CONSUMED, 422 OPERATOR_NOT_DETECTED,
+        422 MSISDN_OPERATOR_MISMATCH, 409 IDEMPOTENCY_KEY_MISMATCH,
+        503 PRICING_UNAVAILABLE / CATALOG_UNAVAILABLE.
+        Repeating with the same Idempotency-Key returns the same order
+        (header Idempotency-Replayed: true).
       tags: [orders]
       parameters:
         - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
@@ -54,6 +60,7 @@ paths:
         '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
         '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+        '503': { $ref: './components/common.yaml#/components/responses/ServiceUnavailable' }
     get:
       operationId: listOrders
       summary: List my orders
@@ -77,6 +84,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
         '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
   /api/v1/orders/{id}:
     get:
@@ -102,6 +110,7 @@ paths:
         '200':
           description: Cancelled order.
           content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
   /api/v1/orders/{id}/timeline:
@@ -115,6 +124,7 @@ paths:
         '200':
           description: Timeline.
           content: { application/json: { schema: { $ref: '#/components/schemas/Timeline' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
   /api/v1/orders/{id}/pay:
     post:
@@ -124,6 +134,7 @@ paths:
         Creates a payment intent in payment-service (idempotent per order) and
         moves the order to AwaitingPayment. The client redirects the user to redirect_url.
         Payment success is decided only by server-side verification, never by the browser redirect.
+        Implemented with payment-service (M1.5).
       tags: [orders]
       parameters:
         - $ref: '#/components/parameters/OrderID'
@@ -183,6 +194,9 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
   /internal/v1/orders/{id}:
     get:
       operationId: getOrderInternal
@@ -195,6 +209,23 @@ paths:
         '200':
           description: Order.
           content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /internal/v1/orders/{id}/timeline:
+    get:
+      operationId: getOrderTimelineInternal
+      summary: Timeline of any order (admin)
+      description: No ownership check; requires service token.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/OrderID' }]
+      responses:
+        '200':
+          description: Timeline.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Timeline' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
   /internal/v1/orders/{id}/cancel:
     post:
@@ -209,12 +240,16 @@ paths:
         '200':
           description: Cancelled.
           content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
   /internal/v1/orders/{id}/retry:
     post:
       operationId: retryOrder
       summary: Retry supplier fulfilment (admin)
-      description: SupplierFailed → Processing.
+      description: SupplierFailed → Processing; emits OrderProcessing. Requires scope admin.
       tags: [orders-internal]
       security: [{ serviceAuth: [] }]
       parameters:
@@ -225,13 +260,16 @@ paths:
         '200':
           description: Order back in Processing.
           content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
   /internal/v1/orders/{id}/refund:
     post:
       operationId: refundOrder
       summary: Refund (admin)
-      description: SupplierFailed → RefundPending; emits RefundRequested.
+      description: SupplierFailed → RefundPending; emits RefundRequested. Requires scope admin.
       tags: [orders-internal]
       security: [{ serviceAuth: [] }]
       parameters:
@@ -242,8 +280,14 @@ paths:
         '200':
           description: Order in RefundPending.
           content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422':
+          description: PAYMENT_NOT_FOUND — the order has no payment to refund.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
   /healthz:
     get:
       operationId: healthz
@@ -305,10 +349,12 @@ components:
       required: [product_id, type, operator_code, name_fa, name_en, face_value]
       properties:
         product_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        code: { type: string }
         type: { type: string, enum: [airtime, data_bundle] }
         operator_code: { type: string }
         name_fa: { type: string }
         name_prs: { type: string }
+        name_ps: { type: string, description: Pashto name (texts pending review by a native speaker). }
         name_en: { type: string }
         face_value: { $ref: './components/common.yaml#/components/schemas/Money' }
         data_mb: { type: [integer, 'null'] }
@@ -328,7 +374,7 @@ components:
       required: [id, order_no, user_id, status, product_snapshot, price_snapshot, recipient_msisdn, pay_amount, created_at, updated_at]
       properties:
         id: { $ref: './components/common.yaml#/components/schemas/UUID' }
-        order_no: { type: string, examples: [ORD-20261206-000123] }
+        order_no: { type: string, examples: [ORD-20261206-000123], description: Human-facing number for support. }
         user_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
         status: { $ref: '#/components/schemas/OrderStatus' }
         product_snapshot: { $ref: '#/components/schemas/ProductSnapshot' }
@@ -343,9 +389,11 @@ components:
         updated_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
     Timeline:
       type: object
-      required: [order_id, correlation_id, entries]
+      required: [order_id, order_no, status, correlation_id, entries]
       properties:
         order_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        order_no: { type: string }
+        status: { $ref: '#/components/schemas/OrderStatus' }
         correlation_id: { type: string }
         payment_id: { type: [string, 'null'], format: uuid }
         provider_request_id: { type: [string, 'null'], format: uuid }

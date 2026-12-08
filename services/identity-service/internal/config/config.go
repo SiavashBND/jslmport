@@ -41,6 +41,11 @@ type Config struct {
 	OTPPerHour       int
 
 	SMSProvider string // mock (M1.11 adds a real provider)
+
+	// ServiceClientsFile lists service accounts allowed to get service
+	// tokens over HTTP (secret file). Empty disables the endpoint.
+	ServiceClientsFile string
+	ServiceTokenTTL    time.Duration
 }
 
 func Load() (Config, error) {
@@ -75,6 +80,9 @@ func Load() (Config, error) {
 		OTPPerHour:       env.Int("OTP_RATE_PER_HOUR", 5),
 
 		SMSProvider: env.String("SMS_PROVIDER", "mock"),
+
+		ServiceClientsFile: env.String("SERVICE_CLIENTS_FILE", ""),
+		ServiceTokenTTL:    env.Duration("SERVICE_TOKEN_TTL", 10*time.Minute),
 	}
 	var errs []error
 	if c.DatabaseURL == "" {

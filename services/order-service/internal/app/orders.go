@@ -1,0 +1,402 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+
+	"github.com/siavashbnd/jslmport/services/order-service/internal/domain"
+	"github.com/siavashbnd/jslmport/shared/go/apperr"
+	"github.com/siavashbnd/jslmport/shared/go/events"
+	"github.com/siavashbnd/jslmport/shared/go/reqctx"
+)
+
+const Producer = "order-service"
+
+// Error codes (CLAUDE.md §5). Pricing's quote codes pass through unchanged.
+const (
+	CodeQuoteNotFound          = "QUOTE_NOT_FOUND"
+	CodeQuoteExpired           = "QUOTE_EXPIRED"
+	CodeQuoteConsumed          = "QUOTE_ALREADY_CONSUMED"
+	CodeOperatorNotDetected    = "OPERATOR_NOT_DETECTED"
+	CodeMSISDNOperatorMismatch = "MSISDN_OPERATOR_MISMATCH"
+	CodeNoPayment              = "PAYMENT_NOT_FOUND"
+	CodeConcurrentModification = "CONCURRENT_MODIFICATION"
+	CodePricingUnavailable     = "PRICING_UNAVAILABLE"
+	CodeCatalogUnavailable     = "CATALOG_UNAVAILABLE"
+)
+
+var (
+	ordersTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "orders_total", Help: "Order status changes by resulting status.",
+	}, []string{"status"})
+	createTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "order_create_requests_total", Help: "Order create requests by result.",
+	}, []string{"result"})
+)
+
+type Service struct {
+	Repo    Repository
+	Pricing Pricing
+	Catalog Catalog
+	Log     *slog.Logger
+	Now     func() time.Time
+	// StuckAfter: Processing longer than this counts as stuck (default 10m).
+	StuckAfter time.Duration
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// ---- create -----------------------------------------------------------------
+
+type CreateInput struct {
+	UserID          uuid.UUID
+	IdempotencyKey  string
+	QuoteID         uuid.UUID
+	RecipientMSISDN string
+}
+
+// Create places an order from a quote. It is idempotent on
+// (user, Idempotency-Key): replay=true means the order already existed.
+func (s *Service) Create(ctx context.Context, in CreateInput) (o domain.Order, replay bool, err error) {
+	o, replay, err = s.create(ctx, in)
+	result := "created"
+	switch {
+	case err != nil:
+		result = apperr.From(err).Code
+	case replay:
+		result = "replay"
+	}
+	createTotal.WithLabelValues(result).Inc()
+	return o, replay, err
+}
+
+func (s *Service) create(ctx context.Context, in CreateInput) (domain.Order, bool, error) {
+	if err := domain.ValidateRecipient(in.RecipientMSISDN); err != nil {
+		return domain.Order{}, false, apperr.Validation("invalid recipient", map[string]any{"recipient_msisdn": err.Error()})
+	}
+	id := domain.OrderID(in.UserID, in.IdempotencyKey)
+	if prev, err := s.replay(ctx, id, in); prev != nil || err != nil {
+		return derefOrder(prev), prev != nil, err
+	}
+
+	q, err := s.Pricing.Quote(ctx, in.QuoteID)
+	if err != nil {
+		return domain.Order{}, false, s.peerError(err, CodePricingUnavailable, "pricing")
+	}
+	if q == nil || q.UserID != in.UserID {
+		return domain.Order{}, false, apperr.BusinessRule(CodeQuoteNotFound, "quote not found")
+	}
+	now := s.now()
+	if q.ConsumedByOrderID == nil || *q.ConsumedByOrderID != id {
+		// Cheap pre-checks; pricing's consume below stays authoritative.
+		if q.ConsumedAt != nil {
+			return domain.Order{}, false, apperr.New(http.StatusConflict, CodeQuoteConsumed, "quote already used by another order")
+		}
+		if !now.Before(q.ExpiresAt) {
+			return domain.Order{}, false, apperr.BusinessRule(CodeQuoteExpired, "quote expired, request a new one")
+		}
+	}
+
+	op, err := s.Catalog.DetectOperator(ctx, in.RecipientMSISDN)
+	if err != nil {
+		return domain.Order{}, false, s.peerError(err, CodeCatalogUnavailable, "catalog")
+	}
+	if op == "" {
+		return domain.Order{}, false, apperr.BusinessRule(CodeOperatorNotDetected, "no operator serves this number")
+	}
+	if op != q.Product.OperatorCode {
+		return domain.Order{}, false, apperr.BusinessRule(CodeMSISDNOperatorMismatch, "the number belongs to another operator than the product").
+			WithDetails(map[string]any{"detected_operator": op, "product_operator": q.Product.OperatorCode})
+	}
+
+	consumed, err := s.Pricing.Consume(ctx, q.ID, id, in.UserID)
+	if err != nil {
+		return domain.Order{}, false, s.peerError(err, CodePricingUnavailable, "pricing")
+	}
+
+	seq, err := s.Repo.NextOrderSeq(ctx)
+	if err != nil {
+		return domain.Order{}, false, err
+	}
+	cid := reqctx.CorrelationID(ctx)
+	if cid == "" {
+		cid = id.String()
+	}
+	o := domain.Order{
+		ID: id, OrderNo: domain.FormatOrderNo(now, seq), UserID: in.UserID, Status: domain.StatusCreated,
+		Product: domain.ProductSnapshot{
+			ProductID: consumed.ProductID, Code: consumed.Product.Code, Type: consumed.Product.Type,
+			OperatorCode: consumed.Product.OperatorCode, NameFA: consumed.Product.NameFA, NamePRS: consumed.Product.NamePRS,
+			NamePS: consumed.Product.NamePS, NameEN: consumed.Product.NameEN, FaceValue: consumed.FaceValue,
+			DataMB: consumed.Product.DataMB, ValidityDays: consumed.Product.ValidityDays,
+		},
+		Price: domain.PriceSnapshot{
+			QuoteID: consumed.ID, FxRateID: consumed.FxRateID, FxRate: consumed.FxRate,
+			Breakdown: consumed.Breakdown, PayAmount: consumed.PayAmount,
+		},
+		RecipientMSISDN: in.RecipientMSISDN, PayAmount: consumed.PayAmount, CorrelationID: cid,
+		IdempotencyKey: in.IdempotencyKey, Version: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	h := domain.StatusChange{OrderID: id, To: domain.StatusCreated, Actor: domain.ActorUser, ActorID: ptr(in.UserID.String()), CreatedAt: now}
+	ev, err := s.event(ctx, o, "OrderCreated", map[string]any{
+		"order_id": o.ID, "order_no": o.OrderNo, "user_id": o.UserID, "quote_id": o.Price.QuoteID,
+		"product_id": o.Product.ProductID, "recipient_msisdn": o.RecipientMSISDN, "pay_amount": o.PayAmount,
+	})
+	if err != nil {
+		return domain.Order{}, false, err
+	}
+	if err := s.Repo.Create(ctx, o, h, []Event{ev}); err != nil {
+		if errors.Is(err, ErrDuplicate) {
+			// A concurrent request with the same key won the race.
+			prev, err := s.replay(ctx, id, in)
+			if prev != nil || err != nil {
+				return derefOrder(prev), prev != nil, err
+			}
+		}
+		return domain.Order{}, false, err
+	}
+	ordersTotal.WithLabelValues(string(domain.StatusCreated)).Inc()
+	s.Log.InfoContext(reqctx.WithOrderID(ctx, o.ID.String()), "order created", "order_no", o.OrderNo,
+		"quote_id", o.Price.QuoteID, "pay_amount", o.PayAmount.Amount, "pay_currency", o.PayAmount.Currency)
+	return o, false, nil
+}
+
+// replay returns the stored order for this id when the same request was
+// already accepted, or IDEMPOTENCY_KEY_MISMATCH when the key was used for
+// another quote or recipient.
+func (s *Service) replay(ctx context.Context, id uuid.UUID, in CreateInput) (*domain.Order, error) {
+	prev, err := s.Repo.Get(ctx, id)
+	if err != nil || prev == nil {
+		return nil, err
+	}
+	if prev.Price.QuoteID != in.QuoteID || prev.RecipientMSISDN != in.RecipientMSISDN {
+		return nil, apperr.New(http.StatusConflict, apperr.CodeIdempotencyMismatch,
+			"Idempotency-Key was already used with a different request")
+	}
+	return prev, nil
+}
+
+// peerError passes a peer's business refusal (*apperr.Error with 4xx)
+// through and turns anything else into 503.
+func (s *Service) peerError(err error, code, peer string) error {
+	var ae *apperr.Error
+	if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 {
+		return ae
+	}
+	s.Log.Error(peer+" call failed", "error", err)
+	return apperr.New(http.StatusServiceUnavailable, code, peer+" is unavailable, try again").Wrap(err)
+}
+
+// ---- read -------------------------------------------------------------------
+
+// Get returns an order. With owner set, someone else's order is "not found".
+func (s *Service) Get(ctx context.Context, id uuid.UUID, owner *uuid.UUID) (domain.Order, error) {
+	o, err := s.Repo.Get(ctx, id)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	if o == nil || (owner != nil && o.UserID != *owner) {
+		return domain.Order{}, apperr.NotFound("order not found")
+	}
+	return *o, nil
+}
+
+const MaxLimit = 100
+
+// List returns a page, newest first, and the cursor of the next page.
+func (s *Service) List(ctx context.Context, q ListQuery) ([]domain.Order, *Cursor, error) {
+	if q.Limit <= 0 || q.Limit > MaxLimit {
+		q.Limit = map[bool]int{true: MaxLimit, false: 20}[q.Limit > MaxLimit]
+	}
+	if q.Stuck {
+		q.StuckAfter = s.now().Add(-s.stuckAfter())
+	}
+	want := q.Limit
+	q.Limit++
+	items, err := s.Repo.List(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(items) <= want {
+		return items, nil, nil
+	}
+	items = items[:want]
+	last := items[want-1]
+	return items, &Cursor{CreatedAt: last.CreatedAt, ID: last.ID}, nil
+}
+
+func (s *Service) stuckAfter() time.Duration {
+	if s.StuckAfter > 0 {
+		return s.StuckAfter
+	}
+	return 10 * time.Minute
+}
+
+type Timeline struct {
+	Order   domain.Order
+	Entries []domain.StatusChange
+}
+
+func (s *Service) Timeline(ctx context.Context, id uuid.UUID, owner *uuid.UUID) (Timeline, error) {
+	o, err := s.Get(ctx, id, owner)
+	if err != nil {
+		return Timeline{}, err
+	}
+	h, err := s.Repo.History(ctx, id)
+	if err != nil {
+		return Timeline{}, err
+	}
+	return Timeline{Order: o, Entries: h}, nil
+}
+
+// ---- status changes -----------------------------------------------------------
+
+// Cancel is allowed only before payment. owner restricts it to the order's user.
+func (s *Service) Cancel(ctx context.Context, id uuid.UUID, owner *uuid.UUID, actor domain.Actor, actorID, reason string) (domain.Order, error) {
+	if reason == "" {
+		reason = "cancelled by " + string(actor)
+	}
+	return s.transition(ctx, id, owner, domain.Change{To: domain.StatusCancelled, Actor: actor, ActorID: actorID, Reason: reason}, nil)
+}
+
+// Retry (admin): SupplierFailed → Processing. In M1.7 the OrderProcessing
+// step also re-sends the order to provider-engine.
+func (s *Service) Retry(ctx context.Context, id uuid.UUID, adminID, reason string) (domain.Order, error) {
+	return s.transition(ctx, id, nil, domain.Change{To: domain.StatusProcessing, Actor: domain.ActorAdmin, ActorID: adminID, Reason: reason},
+		func(o domain.Order) ([]Event, error) {
+			ev, err := s.event(ctx, o, "OrderProcessing", map[string]any{
+				"order_id": o.ID, "order_no": o.OrderNo, "user_id": o.UserID,
+				"product_id": o.Product.ProductID, "recipient_msisdn": o.RecipientMSISDN,
+			})
+			return []Event{ev}, err
+		})
+}
+
+// Refund (admin): SupplierFailed → RefundPending and RefundRequested to payment-service.
+func (s *Service) Refund(ctx context.Context, id uuid.UUID, adminID, reason string) (domain.Order, error) {
+	return s.transition(ctx, id, nil, domain.Change{To: domain.StatusRefundPending, Actor: domain.ActorAdmin, ActorID: adminID, Reason: reason},
+		func(o domain.Order) ([]Event, error) {
+			if o.PaymentID == nil {
+				return nil, apperr.BusinessRule(CodeNoPayment, "order has no payment to refund")
+			}
+			ev, err := s.event(ctx, o, "RefundRequested", map[string]any{
+				"refund_ref": "refund-" + o.ID.String(), "order_id": o.ID, "payment_id": *o.PaymentID,
+				"user_id": o.UserID, "amount": o.PayAmount, "reason": reason, "actor": domain.ActorAdmin,
+			})
+			return []Event{ev}, err
+		})
+}
+
+// transition applies one status change with optimistic locking; on a
+// version conflict it re-reads and tries again (up to 3 times).
+func (s *Service) transition(ctx context.Context, id uuid.UUID, owner *uuid.UUID, c domain.Change,
+	evs func(o domain.Order) ([]Event, error)) (domain.Order, error) {
+	for range 3 {
+		o, err := s.Get(ctx, id, owner)
+		if err != nil {
+			return domain.Order{}, err
+		}
+		prev, from := o.Version, o.Status
+		h, err := o.Apply(c, s.now())
+		if err != nil {
+			var te *domain.TransitionError
+			if errors.As(err, &te) {
+				return domain.Order{}, apperr.InvalidTransition(string(te.From), string(te.To)).
+					WithDetails(map[string]any{"from": te.From, "to": te.To, "actor": te.Actor, "actor_not_allowed": te.ActorNotAllowed})
+			}
+			return domain.Order{}, err
+		}
+		o.Version = prev + 1
+		var list []Event
+		if evs != nil {
+			if list, err = evs(o); err != nil {
+				return domain.Order{}, err
+			}
+		}
+		err = s.Repo.Save(ctx, o, prev, h, list)
+		if errors.Is(err, ErrVersionConflict) {
+			continue
+		}
+		if err != nil {
+			return domain.Order{}, err
+		}
+		ordersTotal.WithLabelValues(string(o.Status)).Inc()
+		s.Log.InfoContext(reqctx.WithOrderID(ctx, o.ID.String()), "order status changed",
+			"from", from, "to", o.Status, "actor", c.Actor, "reason", c.Reason)
+		return o, nil
+	}
+	return domain.Order{}, apperr.New(http.StatusConflict, CodeConcurrentModification, "order changed concurrently, try again")
+}
+
+// event builds an envelope carrying the order's own correlation id, so the
+// whole lifecycle shares one correlation_id.
+func (s *Service) event(ctx context.Context, o domain.Order, typ string, payload any) (Event, error) {
+	ctx = reqctx.WithCorrelationID(ctx, o.CorrelationID)
+	env, err := events.New(ctx, Producer, typ, 1, o.ID.String(), payload)
+	if err != nil {
+		return Event{}, err
+	}
+	return Event{RoutingKey: events.RoutingKey("order", typ), Envelope: env}, nil
+}
+
+// ---- expiry -----------------------------------------------------------------
+
+// ExpireUnpaid cancels orders left unpaid for domain.UnpaidTimeout.
+func (s *Service) ExpireUnpaid(ctx context.Context) (int, error) {
+	ids, err := s.Repo.UnpaidBefore(ctx, s.now().Add(-domain.UnpaidTimeout), 100)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, id := range ids {
+		_, err := s.Cancel(ctx, id, nil, domain.ActorSystem, "", "unpaid for 30 minutes")
+		if err != nil {
+			// Already moved on (e.g. paid meanwhile): not an error for the sweeper.
+			if apperr.From(err).Code != apperr.CodeInvalidTransition {
+				s.Log.ErrorContext(ctx, "expire order failed", "order_id", id, "error", err)
+			}
+			continue
+		}
+		n++
+	}
+	return n, nil
+}
+
+// RunExpiry sweeps every interval until ctx ends.
+func (s *Service) RunExpiry(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		if n, err := s.ExpireUnpaid(ctx); err != nil && ctx.Err() == nil {
+			s.Log.ErrorContext(ctx, "expiry sweep failed", "error", err)
+		} else if n > 0 {
+			s.Log.InfoContext(ctx, "expired unpaid orders", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func derefOrder(o *domain.Order) domain.Order {
+	if o == nil {
+		return domain.Order{}
+	}
+	return *o
+}

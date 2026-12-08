@@ -1,0 +1,87 @@
+// Package config loads order-service configuration from the environment.
+package config
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/siavashbnd/jslmport/shared/go/env"
+)
+
+type Config struct {
+	ServiceName  string
+	Version      string
+	Environment  string
+	HTTPAddr     string
+	LogLevel     string
+	OTLPEndpoint string
+	SampleRatio  float64
+
+	DatabaseURL    string
+	MigrateOnStart bool
+	RabbitURL      string
+
+	PricingURL  string
+	CatalogURL  string
+	IdentityURL string
+
+	// Service account used to call pricing-service.
+	ClientID         string
+	ClientSecretFile string
+
+	ExpiryInterval time.Duration
+	StuckAfter     time.Duration
+
+	JWKSURL     string
+	JWTIssuer   string
+	JWTAudience string
+}
+
+func Load() (Config, error) {
+	c := Config{
+		ServiceName:  "order-service",
+		Version:      env.String("SERVICE_VERSION", "dev"),
+		Environment:  env.String("ENVIRONMENT", "dev"),
+		HTTPAddr:     env.String("HTTP_ADDR", ":8104"),
+		LogLevel:     env.String("LOG_LEVEL", "info"),
+		OTLPEndpoint: env.String("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+		SampleRatio:  env.Float("OTEL_TRACES_SAMPLER_RATIO", 1.0),
+
+		DatabaseURL:    env.String("DATABASE_URL", ""),
+		MigrateOnStart: env.Bool("MIGRATE_ON_START", false),
+		RabbitURL:      env.String("RABBITMQ_URL", ""),
+
+		PricingURL:  env.String("PRICING_URL", "http://pricing-service:8103"),
+		CatalogURL:  env.String("CATALOG_URL", "http://catalog-service:8102"),
+		IdentityURL: env.String("IDENTITY_URL", "http://identity-service:8101"),
+
+		ClientID:         env.String("SERVICE_CLIENT_ID", "order-service"),
+		ClientSecretFile: env.String("SERVICE_CLIENT_SECRET_FILE", "/run/secrets/order_service_client_secret"),
+
+		ExpiryInterval: env.Duration("EXPIRY_INTERVAL", time.Minute),
+		StuckAfter:     env.Duration("STUCK_AFTER", 10*time.Minute),
+
+		JWKSURL:     env.String("JWKS_URL", "http://identity-service:8101/.well-known/jwks.json"),
+		JWTIssuer:   env.String("JWT_ISSUER", "platform-identity"),
+		JWTAudience: env.String("JWT_AUDIENCE", "platform"),
+	}
+	var errs []error
+	if c.DatabaseURL == "" {
+		errs = append(errs, errors.New("DATABASE_URL is required"))
+	}
+	if c.RabbitURL == "" {
+		errs = append(errs, errors.New("RABBITMQ_URL is required"))
+	}
+	return c, errors.Join(errs...)
+}
+
+// ClientSecret reads the service-account secret from its secret file.
+func (c Config) ClientSecret() (string, error) {
+	b, err := os.ReadFile(c.ClientSecretFile)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
+}

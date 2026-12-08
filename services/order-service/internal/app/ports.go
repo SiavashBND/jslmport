@@ -1,0 +1,101 @@
+// Package app holds order use cases: placing an order from a quote, reading
+// orders and their timeline, cancelling, and admin retry/refund.
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/siavashbnd/jslmport/services/order-service/internal/domain"
+	"github.com/siavashbnd/jslmport/shared/go/events"
+	"github.com/siavashbnd/jslmport/shared/go/money"
+)
+
+// Quote is what order-service reads from pricing-service.
+type Quote struct {
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	ProductID         uuid.UUID
+	Product           QuoteProduct
+	FaceValue         money.Money
+	PayAmount         money.Money
+	FxRateID          uuid.UUID
+	FxRate            string
+	Breakdown         json.RawMessage
+	ExpiresAt         time.Time
+	ConsumedAt        *time.Time
+	ConsumedByOrderID *uuid.UUID
+}
+
+type QuoteProduct struct {
+	Code         string `json:"code"`
+	Type         string `json:"type"`
+	OperatorCode string `json:"operator_code"`
+	NameFA       string `json:"name_fa"`
+	NamePRS      string `json:"name_prs"`
+	NamePS       string `json:"name_ps"`
+	NameEN       string `json:"name_en"`
+	DataMB       *int   `json:"data_mb"`
+	ValidityDays *int   `json:"validity_days"`
+}
+
+// Pricing is pricing-service's internal API. Business refusals come back as
+// *apperr.Error carrying pricing's own code (QUOTE_EXPIRED, …).
+type Pricing interface {
+	// Quote returns nil, nil when the quote does not exist.
+	Quote(ctx context.Context, id uuid.UUID) (*Quote, error)
+	Consume(ctx context.Context, quoteID, orderID, userID uuid.UUID) (*Quote, error)
+}
+
+// Catalog detects the operator of a recipient number. It returns "" when
+// no active operator matches.
+type Catalog interface {
+	DetectOperator(ctx context.Context, msisdn string) (string, error)
+}
+
+// Event is an outbox entry written in the same transaction as the change.
+type Event struct {
+	RoutingKey string
+	Envelope   events.Envelope
+}
+
+var (
+	ErrDuplicate       = errors.New("order already exists")
+	ErrVersionConflict = errors.New("order was changed concurrently")
+)
+
+type ListQuery struct {
+	UserID *uuid.UUID
+	Status *domain.Status
+	// Stuck: Processing for longer than StuckAfter, or SupplierFailed.
+	Stuck      bool
+	StuckAfter time.Time
+	After      *Cursor
+	Limit      int
+}
+
+// Cursor is the position after the last item of a page (newest first).
+type Cursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
+type Repository interface {
+	NextOrderSeq(ctx context.Context) (int64, error)
+	// Create stores a new order with its first history row and events.
+	// Returns ErrDuplicate when the id or (user, key) already exists.
+	Create(ctx context.Context, o domain.Order, h domain.StatusChange, evs []Event) error
+	// Get returns nil, nil when absent.
+	Get(ctx context.Context, id uuid.UUID) (*domain.Order, error)
+	// Save stores o if its version is still prevVersion (optimistic lock),
+	// with the history row and the events, in one transaction.
+	Save(ctx context.Context, o domain.Order, prevVersion int, h domain.StatusChange, evs []Event) error
+	List(ctx context.Context, q ListQuery) ([]domain.Order, error)
+	History(ctx context.Context, id uuid.UUID) ([]domain.StatusChange, error)
+	// UnpaidBefore lists Created/AwaitingPayment orders created before t.
+	UnpaidBefore(ctx context.Context, t time.Time, limit int) ([]uuid.UUID, error)
+}

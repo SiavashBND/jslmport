@@ -16,6 +16,7 @@ tags:
   - name: users
   - name: profiles
   - name: dev
+  - name: service-accounts
   - name: ops
 security:
   - bearerAuth: []
@@ -223,6 +224,44 @@ paths:
                         alg: { type: string, const: RS256 }
                         n: { type: string }
                         e: { type: string }
+  /internal/v1/auth/token:
+    post:
+      operationId: issueServiceToken
+      summary: Service token for a service account (client credentials)
+      description: |
+        Another service exchanges its client id and secret for a short-lived
+        service token (typ=service). The secret registry is a secret file
+        holding only SHA-256 hashes. Internal network only (the gateway blocks /internal).
+        When scope is omitted every scope the client may hold is granted.
+      tags: [service-accounts]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id, client_secret]
+              additionalProperties: false
+              properties:
+                client_id: { type: string, examples: [order-service] }
+                client_secret: { type: string, minLength: 1 }
+                scope: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: Token issued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in, scope]
+                properties:
+                  access_token: { type: string }
+                  token_type: { type: string, enum: [Bearer] }
+                  expires_in: { type: integer }
+                  scope: { type: array, items: { type: string } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
   /internal/v1/dev/sms/last:
     get:
       operationId: devLastSms

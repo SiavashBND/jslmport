@@ -32,6 +32,7 @@ import (
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/postgres"
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/redisstore"
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/sms"
+	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/svcclients"
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/token"
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/app"
 	"github.com/siavashbnd/jslmport/services/identity-service/migrations"
@@ -43,12 +44,13 @@ import (
 )
 
 type env struct {
-	t     *testing.T
-	srv   *httptest.Server
-	pool  *pgxpool.Pool
-	rdb   *redis.Client
-	sms   *sms.Mock
-	check validator.Validator
+	t        *testing.T
+	srv      *httptest.Server
+	pool     *pgxpool.Pool
+	rdb      *redis.Client
+	sms      *sms.Mock
+	check    validator.Validator
+	verifier *auth.Verifier
 }
 
 func setup(t *testing.T) *env {
@@ -91,12 +93,18 @@ func setup(t *testing.T) *env {
 		Verifier: &auth.Verifier{Keys: signer.KeySet(), Issuer: "iss", Audience: "aud"},
 		JWKS:     signer.JWKS, DevSMS: mock,
 	}
+	reg, err := svcclients.Parse([]byte(`{"clients":[{"id":"order-service","secret_sha256":"` +
+		svcclients.HashSecret(testClientSecret) + `","scopes":["pricing:consume","pricing:read"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ServiceClients, h.ServiceTokens, h.ServiceTokenTTL = reg, signer, 5*time.Minute
 	router := server.NewRouter(log, nil)
 	h.Routes(router)
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 
-	return &env{t: t, srv: srv, pool: pool, rdb: rdb, sms: mock, check: contractValidator(t)}
+	return &env{t: t, verifier: h.Verifier, srv: srv, pool: pool, rdb: rdb, sms: mock, check: contractValidator(t)}
 }
 
 func contractValidator(t *testing.T) validator.Validator {
@@ -274,6 +282,32 @@ func TestIdentityFlow(t *testing.T) {
 	}
 	if r := e.call("POST", "/api/v1/auth/refresh", "", map[string]any{"refresh_token": refresh3}); r.code != 401 {
 		t.Fatal("refresh valid after logout")
+	}
+}
+
+const testClientSecret = "test-client-secret-0123456789abcdef0123"
+
+func TestServiceTokenClientCredentials(t *testing.T) {
+	e := setup(t)
+	if r := e.call("POST", "/internal/v1/auth/token", "", map[string]any{"client_id": "order-service", "client_secret": "wrong-secret-wrong-secret-wrong-secret"}); r.code != 401 {
+		t.Fatalf("wrong secret: %d", r.code)
+	}
+	if r := e.call("POST", "/internal/v1/auth/token", "", map[string]any{"client_id": "order-service", "client_secret": testClientSecret, "scope": []string{"admin"}}); r.code != 401 {
+		t.Fatalf("scope escalation: %d", r.code)
+	}
+	r := e.call("POST", "/internal/v1/auth/token", "", map[string]any{"client_id": "order-service", "client_secret": testClientSecret, "scope": []string{"pricing:consume"}})
+	if r.code != 200 {
+		t.Fatalf("token: %d %v", r.code, r.body)
+	}
+	c, err := e.verifier.Verify(context.Background(), r.body["access_token"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Type != auth.TypeService || c.Subject != "svc:order-service" || len(c.Scope) != 1 || c.Scope[0] != "pricing:consume" {
+		t.Fatalf("claims: %+v", c)
+	}
+	if r.hdr.Get("Cache-Control") != "no-store" {
+		t.Fatal("token response must not be cached")
 	}
 }
 

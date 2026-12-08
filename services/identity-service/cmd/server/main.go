@@ -28,6 +28,7 @@ import (
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/postgres"
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/redisstore"
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/sms"
+	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/svcclients"
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/token"
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/app"
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/config"
@@ -145,6 +146,13 @@ func run(args []string) error {
 		Users:    &app.UserService{Repo: repo},
 		Verifier: &auth.Verifier{Keys: signer.KeySet(), Issuer: cfg.JWTIssuer, Audience: cfg.JWTAudience},
 		JWKS:     signer.JWKS,
+	}
+	if cfg.ServiceClientsFile != "" {
+		reg, err := svcclients.Load(cfg.ServiceClientsFile)
+		if err != nil {
+			return err
+		}
+		handler.ServiceClients, handler.ServiceTokens, handler.ServiceTokenTTL = reg, signer, cfg.ServiceTokenTTL
 	}
 	if cfg.DevTools() {
 		handler.DevSMS = mockSMS

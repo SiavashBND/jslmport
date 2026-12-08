@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/sms"
+	"github.com/siavashbnd/jslmport/services/identity-service/internal/adapters/svcclients"
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/app"
 	"github.com/siavashbnd/jslmport/services/identity-service/internal/domain"
 	"github.com/siavashbnd/jslmport/shared/go/apperr"
@@ -24,6 +25,15 @@ type Handler struct {
 	JWKS     func() auth.JWKSet
 	// DevSMS exposes the mock SMS inbox (dev only; nil otherwise).
 	DevSMS *sms.Mock
+
+	// Service accounts (client credentials). Nil disables the endpoint.
+	ServiceClients  *svcclients.Registry
+	ServiceTokens   ServiceTokenIssuer
+	ServiceTokenTTL time.Duration
+}
+
+type ServiceTokenIssuer interface {
+	IssueService(subject string, scopes []string, ttl time.Duration) (string, error)
 }
 
 func (h *Handler) Routes(r chi.Router) {
@@ -45,6 +55,9 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Post("/api/v1/profiles/me/addresses", h.createAddress)
 	})
 
+	if h.ServiceClients != nil {
+		r.Post("/internal/v1/auth/token", h.serviceToken)
+	}
 	if h.DevSMS != nil {
 		r.Get("/internal/v1/dev/sms/last", h.devLastSMS)
 	}
@@ -339,4 +352,37 @@ func itoa(i int) string {
 		b = append([]byte{byte('0' + i%10)}, b...)
 	}
 	return string(b)
+}
+
+// serviceToken implements client credentials for service accounts: other
+// services exchange their id and secret for a short-lived service token.
+// Reachable only on the internal network (the gateway does not route /internal).
+func (h *Handler) serviceToken(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ClientID     string   `json:"client_id"`
+		ClientSecret string   `json:"client_secret"`
+		Scope        []string `json:"scope"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	scopes, ok := h.ServiceClients.Authenticate(in.ClientID, in.ClientSecret, in.Scope)
+	if !ok {
+		apperr.Write(w, r, apperr.Unauthorized("invalid client credentials"))
+		return
+	}
+	ttl := h.ServiceTokenTTL
+	if ttl <= 0 {
+		ttl = 10 * time.Minute
+	}
+	t, err := h.ServiceTokens.IssueService(in.ClientID, scopes, ttl)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"access_token": t, "token_type": "Bearer", "expires_in": int(ttl.Seconds()), "scope": scopes,
+	})
 }
