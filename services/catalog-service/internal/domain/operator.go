@@ -17,10 +17,13 @@ type Category struct {
 	ParentID *uuid.UUID
 }
 
-// Names is the localized name of an entity (Persian, Dari, English).
+// Names is the localized name of an entity: Persian, Dari, Pashto, English.
+// Pashto is optional until every text has been reviewed by a native speaker;
+// clients fall back to Dari when it is empty.
 type Names struct {
 	FA  string
 	PRS string
+	PS  string
 	EN  string
 }
 

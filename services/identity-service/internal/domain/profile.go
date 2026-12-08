@@ -10,7 +10,8 @@ import (
 )
 
 // Languages supported by the apps and message templates.
-var Languages = map[string]bool{"fa": true, "prs": true, "en": true}
+// fa = Persian, prs = Dari, ps = Pashto (texts pending native review), en = English.
+var Languages = map[string]bool{"fa": true, "prs": true, "ps": true, "en": true}
 
 // MaxAddresses per user.
 const MaxAddresses = 20
@@ -48,7 +49,7 @@ func (p *Profile) Normalize() error {
 		errs["full_name"] = "at most 200 characters"
 	}
 	if !Languages[p.Language] {
-		errs["language"] = "must be one of fa, prs, en"
+		errs["language"] = "must be one of fa, prs, ps, en"
 	}
 	if len(errs) > 0 {
 		return errs

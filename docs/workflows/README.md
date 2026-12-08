@@ -8,7 +8,7 @@ Docker (+ compose v2)، Go 1.26، Python 3.13، Node 22 (فقط برای spectra
 ```bash
 make up        # .env و گواهی dev را می‌سازد و کل استک را بالا می‌آورد
 make seed      # بسته‌های نمونه + نرخ ارز و قانون قیمت نمونه — قبل از make smoke
-make smoke     # معیار پذیرش فاز ۰ + جریان identity، catalog و pricing (بین دو اجرا ~۱ دقیقه صبر کنید)
+make smoke     # معیار پذیرش فاز ۰ + جریان identity، catalog، pricing و order (بین دو اجرا ~۱ دقیقه صبر کنید)
 make db-isolation
 make test      # unit
 make test-int  # integration با testcontainers (Postgres/Redis/RabbitMQ واقعی)
@@ -25,6 +25,8 @@ make lint      # golangci-lint + spectral + اعتبارسنجی اسکیمای 
 | http://localhost:3000 | Grafana (داشبورد Platform/Infra، Explore → Tempo/Loki) |
 | http://localhost:15672 | RabbitMQ |
 | http://localhost:9090 | Prometheus |
+
+`make certs` علاوه بر کلید JWT، secret حساب‌های سرویس را می‌سازد (`infrastructure/secrets/svc-*.secret` و `service-clients.json` که فقط هش دارد — [ADR-0007](../architecture/adr-0007-service-accounts.md)). اگر استک را قبل از M1.4 ساخته‌اید، یک‌بار `make certs` اجرا کنید.
 
 رمزها در `.env` هستند (از `.env.example` ساخته می‌شود و commit نمی‌شود؛ `make env` کلیدهای جدید `.env.example` را به `.env` موجود اضافه می‌کند). کلید امضای JWT در `infrastructure/secrets/identity-jwt.pem` با `make certs` ساخته می‌شود (gitignore).
 
@@ -55,4 +57,17 @@ make lint      # golangci-lint + spectral + اعتبارسنجی اسکیمای 
 | M1.1 identity-service | ✅ OTP، JWT/JWKS، refresh rotation، profile، mock SMS — `make smoke` سبز |
 | M1.2 catalog-service | ✅ اپراتورها، تشخیص اپراتور، بسته‌ها، کش Redis، seed — `make smoke` سبز |
 | M1.3 pricing-service | ✅ نرخ ارز، قوانین قیمت، quote ده‌دقیقه‌ای یک‌بارمصرف، seed — `make smoke` سبز |
-| M1.4 order-service | منتظر تأیید |
+| M1.4 order-service | ✅ state machine، ثبت سفارش idempotent، timeline، لغو، retry/refund ادمین، outbox، لغو خودکار ۳۰ دقیقه‌ای — `make smoke` سبز |
+| M1.5 payment-service | منتظر تأیید |
+
+## تصمیم‌های باز (از کارفرما)
+
+| موضوع | وضعیت فعلی در کد | تا کی |
+|---|---|---|
+| منبع نرخ افغانی به تومان و تعداد ثبت در روز | نرخ نمونه `manual:sample` (seed) | اعلام کارفرما |
+| حاشیه سود و کارمزد؛ یکسان یا جدا برای هر اپراتور | قانون سراسری نمونه: ۵٪ + ۵,۰۰۰ تومان. قانون جدا برای اپراتور از قبل پشتیبانی می‌شود | اعلام کارفرما |
+| رند کردن | به بالا تا ۱۰۰ تومان (`ROUND_IRR_TO=1000` ریال) — مطابق خواسته | ✔ |
+| **تطبیق اپراتورها، پیش‌شماره‌ها و بسته‌ها با تأمین‌کننده** | داده مرجع نمونه. **MTN افغانستان در آوریل ۲۰۲۵ به M1 Group منتقل شد و با نام ATOMA کار می‌کند**؛ کد، نام و پیش‌شماره‌های آن باید با تأمین‌کننده تطبیق داده شود | **قبل از شروع M1.6** |
+| بازبینی متن‌های پشتو | پیش‌نویس در [docs/i18n/pashto-review.md](../i18n/pashto-review.md) | بازبین پشتوزبان |
+| درگاه پرداخت، تأمین‌کننده شارژ، سرویس پیامک | نسخه‌های آزمایشی (mock) | M1.11، پس از بررسی حقوقی |
+| اتصال به حساب اپ وطندار | فقط آمادگی ([ADR-0008](../architecture/adr-0008-account-linking.md)) | نسخه دوم |

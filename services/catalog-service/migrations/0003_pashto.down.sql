@@ -1,0 +1,2 @@
+ALTER TABLE products   DROP COLUMN IF EXISTS name_ps;
+ALTER TABLE categories DROP COLUMN IF EXISTS name_ps;

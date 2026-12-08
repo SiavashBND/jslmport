@@ -136,6 +136,9 @@ func (e *env) refs() (map[string]string, map[string]string) {
 	}
 	for _, c := range list(e.call("GET", "/api/v1/catalog/categories", "", nil), "items") {
 		cats[str(c, "slug")] = str(c, "id")
+		if str(c, "name_ps") == "" {
+			e.t.Errorf("category %s has no Pashto name", str(c, "slug"))
+		}
 	}
 	return ops, cats
 }
@@ -143,7 +146,7 @@ func (e *env) refs() (map[string]string, map[string]string) {
 func product(code, opID, catID, typ string, amount int64, dataMB any, status string) map[string]any {
 	p := map[string]any{
 		"code": code, "operator_id": opID, "category_id": catID, "type": typ,
-		"name_fa": "بسته " + code, "name_prs": "بسته " + code, "name_en": "Pack " + code,
+		"name_fa": "بسته " + code, "name_prs": "بسته " + code, "name_ps": "بسته " + code, "name_en": "Pack " + code,
 		"face_value": map[string]any{"amount": amount, "currency": "AFN"},
 	}
 	if dataMB != nil {
@@ -190,7 +193,7 @@ func TestCatalogFlow(t *testing.T) {
 		t.Fatalf("user token: %d", r.code)
 	}
 	r = e.call("POST", "/internal/v1/catalog/products", write, p)
-	if r.code != 201 || r.body["status"] != "published" || r.body["operator_code"] != "ROSHAN" {
+	if r.code != 201 || r.body["status"] != "published" || r.body["operator_code"] != "ROSHAN" || r.body["name_ps"] != "بسته ROSHAN-AIRTIME-100" {
 		t.Fatalf("create: %d %v", r.code, r.body)
 	}
 	airtimeID := r.body["id"].(string)

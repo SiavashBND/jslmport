@@ -81,6 +81,12 @@ func TestProfileAndAddress(t *testing.T) {
 	if p.Language != "prs" || !p.NotificationPrefs.SMS {
 		t.Fatal("default profile")
 	}
+	for _, l := range []string{"fa", "prs", "ps", "en"} {
+		q := Profile{Language: l}
+		if q.Normalize() != nil {
+			t.Errorf("language %s rejected", l)
+		}
+	}
 	p.Language = "de"
 	p.FullName = strings.Repeat("ع", 201)
 	var fe FieldErrors

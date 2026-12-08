@@ -262,6 +262,10 @@ components:
       properties:
         name_fa: { type: string, minLength: 1, maxLength: 200 }
         name_prs: { type: string, minLength: 1, maxLength: 200 }
+        name_ps:
+          type: string
+          maxLength: 200
+          description: Pashto. Optional (empty = not translated yet; show name_prs). Texts pending review by a native speaker.
         name_en: { type: string, minLength: 1, maxLength: 200 }
     Category:
       allOf:

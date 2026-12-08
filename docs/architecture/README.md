@@ -26,5 +26,8 @@
 | [0004](adr-0004-money-model.md) | مدل پول |
 | [0005](adr-0005-observability-stack.md) | پشته Observability |
 | [0006](adr-0006-authentication.md) | احراز هویت: OTP، JWT (RS256)، refresh token چرخشی |
+| [0007](adr-0007-service-accounts.md) | حساب سرویس و توکن سرویس (client credentials) |
+| [0008](adr-0008-account-linking.md) | آمادگی برای یکی‌شدن حساب با حساب مبتنی بر موبایل (نسخه دوم وطندار) |
+| [0009](adr-0009-languages.md) | زبان‌ها: فارسی، دری، پشتو، انگلیسی |
 
 ADR جدید: `docs/architecture/adr-NNNN-<slug>.md` با بخش‌های «زمینه / تصمیم / پیامدها».

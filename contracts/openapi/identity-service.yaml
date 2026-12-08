@@ -355,7 +355,7 @@ components:
       required: [language]
       properties:
         full_name: { type: string, maxLength: 200 }
-        language: { type: string, enum: [fa, prs, en] }
+        language: { type: string, enum: [fa, prs, ps, en], description: "fa Persian, prs Dari, ps Pashto, en English" }
         notification_prefs:
           type: object
           properties:

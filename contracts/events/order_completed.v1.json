@@ -54,6 +54,10 @@
         "product_name_prs": {
           "type": "string"
         },
+        "product_name_ps": {
+          "type": "string",
+          "description": "Pashto; may be empty until reviewed (fall back to product_name_prs)."
+        },
         "product_name_en": {
           "type": "string"
         },

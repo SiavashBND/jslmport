@@ -51,7 +51,7 @@ OTP و rate limit فقط در Redis هستند (`otp:{phone}`، `rl:*`، `revoke
 
 | جدول | توضیح |
 |---|---|
-| `categories` | `airtime`، `data-bundles` (داده مرجع در migration `0002`) |
+| `categories` | `airtime`، `data-bundles` (داده مرجع در migration `0002`)؛ `name_ps` (پشتو) از migration `0003` |
 | `operators` | اپراتورهای افغانستان با پیش‌شماره‌های E.164 (`{+9379,+9372}`)؛ غیرفعال‌سازی با `active = false`، هرگز حذف نمی‌شوند. **فهرست نهایی باید با تأمین‌کننده تأیید شود.** |
 | `products` | `code` یکتا، `face_value` + `face_currency` (ارز کشور اپراتور، AFN)، `status` با چرخه draft → published → archived → draft، ستون `version` |
 | `product_provider_map` | نگاشت محصول به SKU تأمین‌کننده با `priority`؛ فقط داده مرجع برای provider-engine |
@@ -68,6 +68,16 @@ OTP و rate limit فقط در Redis هستند (`otp:{phone}`، `rl:*`، `revoke
 
 محاسبه با `math/big.Rat` (بدون float) و گرد کردن half-up در هر مرحله؛ همیشه `پایه + حاشیه + کارمزد − تخفیف + گرد کردن = جمع`. جمع IRR به بالا تا مضرب `ROUND_IRR_TO` (پیش‌فرض ۱۰۰۰ ریال). از میان قوانین معتبر فقط یک قانون اعمال می‌شود: خاص‌ترین scope (product > operator > country > global)، سپس کمترین `priority`، سپس جدیدترین.
 pricing داده محصول را از API عمومی catalog می‌خواند (نه از DB آن)؛ اگر catalog در دسترس نباشد 503 `CATALOG_UNAVAILABLE` می‌دهد و هرگز قیمت حدسی صادر نمی‌کند.
+
+## orders (M1.4)
+
+| جدول | توضیح |
+|---|---|
+| `orders` | `order_no` یکتا (`ORD-YYYYMMDD-NNNNNN` از sequence)، `status` (CHECK روی ۱۰ وضعیت)، `product_snapshot` و `price_snapshot` (jsonb، تغییرناپذیر)، `recipient_msisdn` (CHECK: موبایل افغانستان)، `pay_amount` + `pay_currency`، `payment_id`، `provider_request_id`، `correlation_id`، `idempotency_key` (UNIQUE با `user_id`)، `version` |
+| `order_status_history` | فقط افزودنی: `from_status`، `to_status`، `reason`، `actor` (`system`/`user`/`admin`)، `actor_id` |
+| `outbox`, `processed_events`, `idempotency_keys` | الگوهای مشترک (`shared/go`) |
+
+ایندکس یکتای `price_snapshot->>'quote_id'` تضمین می‌کند هر quote فقط یک سفارش داشته باشد، حتی اگر pricing اشتباه کند.
 
 ## قواعد
 

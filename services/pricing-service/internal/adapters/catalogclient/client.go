@@ -32,6 +32,7 @@ type productDTO struct {
 	OperatorCode string      `json:"operator_code"`
 	NameFA       string      `json:"name_fa"`
 	NamePRS      string      `json:"name_prs"`
+	NamePS       string      `json:"name_ps"`
 	NameEN       string      `json:"name_en"`
 	FaceValue    money.Money `json:"face_value"`
 	DataMB       *int        `json:"data_mb"`
@@ -69,7 +70,7 @@ func (c *Client) PublishedProduct(ctx context.Context, id uuid.UUID) (*app.Produ
 		ID: p.ID, FaceValue: p.FaceValue,
 		Snapshot: domain.ProductSnapshot{
 			Code: p.Code, Type: p.Type, OperatorCode: p.OperatorCode,
-			NameFA: p.NameFA, NamePRS: p.NamePRS, NameEN: p.NameEN,
+			NameFA: p.NameFA, NamePRS: p.NamePRS, NamePS: p.NamePS, NameEN: p.NameEN,
 			DataMB: p.DataMB, ValidityDays: p.ValidityDays,
 		},
 	}, nil

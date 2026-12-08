@@ -64,7 +64,7 @@ const MaxAttributesBytes = 4096
 // database. op is the product's operator (its country fixes the currency).
 func (p *Product) Normalize(op Operator) error {
 	p.Code = strings.TrimSpace(p.Code)
-	for _, s := range []*string{&p.Names.FA, &p.Names.PRS, &p.Names.EN} {
+	for _, s := range []*string{&p.Names.FA, &p.Names.PRS, &p.Names.PS, &p.Names.EN} {
 		*s = strings.TrimSpace(*s)
 	}
 	if p.Status == "" {
@@ -78,6 +78,9 @@ func (p *Product) Normalize(op Operator) error {
 		if v == "" || utf8.RuneCountInString(v) > 200 {
 			errs[field] = "required, at most 200 characters"
 		}
+	}
+	if utf8.RuneCountInString(p.Names.PS) > 200 {
+		errs["name_ps"] = "at most 200 characters"
 	}
 	switch p.Status {
 	case StatusDraft, StatusPublished, StatusArchived:

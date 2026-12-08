@@ -79,8 +79,10 @@ curl "localhost:8080/api/v1/catalog/products?operator=ROSHAN&type=data_bundle&li
 
 - شماره گیرنده در هر قالب رایج پذیرفته می‌شود (`+9379…`، `0093…`، `079…`، ارقام فارسی). شماره غیرافغانستانی ← 400، پیش‌شماره ناشناخته ← 422 `OPERATOR_NOT_DETECTED`.
 - `/internal/v1/catalog/*` فقط با **توکن سرویس** (`typ=service`): خواندن با scope `catalog:read`، نوشتن با `catalog:write`؛ scope `admin` هر دو را دارد. کد تکراری ← 409، انتقال وضعیت نامجاز ← 409 `INVALID_TRANSITION`، اپراتور/دسته ناموجود ← 422.
-- توکن سرویس تا M1.9 فقط با دستور اپراتوری صادر می‌شود:
+- توکن سرویس برای اسکریپت‌ها و seed با دستور اپراتوری صادر می‌شود:
   `docker compose … exec identity-service /server service-token -sub NAME -scope catalog:write -ttl 10m`
+  سرویس‌ها خودشان با `POST /internal/v1/auth/token` (client credentials) توکن می‌گیرند ([ADR-0007](../architecture/adr-0007-service-accounts.md)).
+- نام‌ها: `name_fa`، `name_prs` و `name_en` اجباری‌اند. `name_ps` (پشتو) تا پایان بازبینی اختیاری است؛ اگر خالی بود، اپ نام دری را نشان می‌دهد ([ADR-0009](../architecture/adr-0009-languages.md)).
 
 ## pricing-service (M1.3)
 
@@ -103,6 +105,41 @@ curl -X POST localhost:8080/api/v1/pricing/quote -H "Authorization: Bearer $ACCE
 | `PAY_CURRENCY_NOT_SUPPORTED` | 422 | در MVP فقط `IRR` |
 | `PRICING_RULE_INVALID` | 422 | قانون قیمت قابل اعمال نیست (مثلاً ارز کارمزد ≠ ارز پرداخت) |
 | `CATALOG_UNAVAILABLE` | 503 | catalog در دسترس نیست؛ دوباره تلاش کنید |
+
+## order-service (M1.4)
+
+قرارداد: [`order-service.yaml`](../../contracts/openapi/order-service.yaml). وضعیت‌ها و انتقال‌ها: `services/order-service/internal/domain/order_state.go` (تنها مرجع).
+
+```bash
+curl -X POST localhost:8080/api/v1/orders -H "Authorization: Bearer $ACCESS" -H "Idempotency-Key: $(uuidgen)" \
+  -H 'content-type: application/json' -d '{"quote_id":"…","recipient_msisdn":"+93791234567"}'
+curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS"
+```
+
+- `POST /api/v1/orders` هدر `Idempotency-Key` را لازم دارد. همان کلید با همان بدنه ← همان سفارش (`Idempotency-Replayed: true`)؛ همان کلید با بدنه دیگر ← 409.
+- شناسه سفارش از (کاربر، کلید) ساخته می‌شود. اگر quote مصرف شده ولی پاسخ pricing گم شده باشد، تکرار درخواست همان مصرف را replay می‌کند و سفارش دوم ساخته نمی‌شود.
+- گیرنده باید موبایل افغانستان باشد و اپراتورش (تشخیص catalog) همان اپراتور بسته باشد.
+- قیمت و محصول هنگام ثبت snapshot می‌شوند و تغییر نرخ ارز آن‌ها را عوض نمی‌کند.
+- لغو فقط در `Created` و `AwaitingPayment`. سفارش پرداخت‌نشده بعد از ۳۰ دقیقه خودکار لغو می‌شود.
+- هر انتقال در یک تراکنش: به‌روزرسانی سفارش (با `version`) + ردیف تاریخچه + رویداد در outbox. همه رویدادهای یک سفارش یک `correlation_id` دارند.
+- داخلی (توکن سرویس): فهرست/جزئیات/timeline با `orders:read`؛ لغو ادمین با `orders:write`؛ `retry` (SupplierFailed → Processing) و `refund` (SupplierFailed → RefundPending + رویداد `RefundRequested`) فقط با `admin` و `Idempotency-Key`. `?stuck=true`: سفارش‌های `Processing` بیش از ۱۰ دقیقه و `SupplierFailed`.
+- `POST /api/v1/orders/{id}/pay` همراه payment-service در M1.5 فعال می‌شود.
+
+| کد خطا | HTTP | معنی |
+|---|---|---|
+| `QUOTE_NOT_FOUND` | 422 | quote وجود ندارد یا مال کاربر دیگری است |
+| `QUOTE_EXPIRED` | 422 | quote منقضی شده؛ قیمت تازه بگیرید |
+| `QUOTE_ALREADY_CONSUMED` | 409 | این quote برای سفارش دیگری مصرف شده |
+| `OPERATOR_NOT_DETECTED` | 422 | پیش‌شماره گیرنده به هیچ اپراتور فعالی نمی‌خورد |
+| `MSISDN_OPERATOR_MISMATCH` | 422 | شماره مال اپراتور دیگری است (`details.detected_operator`) |
+| `INVALID_TRANSITION` | 409 | انتقال وضعیت مجاز نیست (`details.from`, `details.to`) |
+| `CONCURRENT_MODIFICATION` | 409 | سفارش هم‌زمان تغییر کرد؛ دوباره تلاش کنید |
+| `PAYMENT_NOT_FOUND` | 422 | بازپرداخت سفارشی که پرداخت ندارد |
+| `PRICING_UNAVAILABLE` / `CATALOG_UNAVAILABLE` | 503 | سرویس مقابل در دسترس نیست؛ کلید آزاد می‌شود و می‌توان دوباره تلاش کرد |
+
+## identity — توکن سرویس (M1.4)
+
+`POST /internal/v1/auth/token` با `{client_id, client_secret, scope?}` ← توکن سرویس ۱۰ دقیقه‌ای. فقط شبکه داخلی ([ADR-0007](../architecture/adr-0007-service-accounts.md)).
 
 ## پورت‌ها (dev)
 

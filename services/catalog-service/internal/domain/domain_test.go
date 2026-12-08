@@ -94,6 +94,7 @@ func TestProductNormalize(t *testing.T) {
 		{"bad code", func(p *Product) { p.Code = "lower" }, af, "code"},
 		{"missing name", func(p *Product) { p.Names.PRS = " " }, af, "name_prs"},
 		{"long name", func(p *Product) { p.Names.FA = strings.Repeat("ن", 201) }, af, "name_fa"},
+		{"long Pashto name", func(p *Product) { p.Names.PS = strings.Repeat("ښ", 201) }, af, "name_ps"},
 		{"bad status", func(p *Product) { p.Status = "live" }, af, "status"},
 		{"zero amount", func(p *Product) { p.FaceValue.Amount = 0 }, af, "face_value.amount"},
 		{"wrong currency", func(p *Product) { p.FaceValue.Currency = "IRR" }, af, "face_value.currency"},

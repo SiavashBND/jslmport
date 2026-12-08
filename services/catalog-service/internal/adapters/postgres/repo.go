@@ -24,13 +24,13 @@ func New(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool} }
 var _ app.Repository = (*Repo)(nil)
 
 func (r *Repo) Categories(ctx context.Context) ([]domain.Category, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id, slug, name_fa, name_prs, name_en, parent_id FROM categories ORDER BY sort_order, slug`)
+	rows, err := r.pool.Query(ctx, `SELECT id, slug, name_fa, name_prs, name_ps, name_en, parent_id FROM categories ORDER BY sort_order, slug`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Category, error) {
 		var c domain.Category
-		err := row.Scan(&c.ID, &c.Slug, &c.Names.FA, &c.Names.PRS, &c.Names.EN, &c.ParentID)
+		err := row.Scan(&c.ID, &c.Slug, &c.Names.FA, &c.Names.PRS, &c.Names.PS, &c.Names.EN, &c.ParentID)
 		return c, err
 	})
 }
@@ -68,14 +68,14 @@ func (r *Repo) OperatorByID(ctx context.Context, id uuid.UUID) (*domain.Operator
 	return &o, nil
 }
 
-const productCols = `p.id, p.code, p.category_id, p.operator_id, o.code, p.type, p.name_fa, p.name_prs, p.name_en,
+const productCols = `p.id, p.code, p.category_id, p.operator_id, o.code, p.type, p.name_fa, p.name_prs, p.name_ps, p.name_en,
 	p.face_value, p.face_currency, p.data_mb, p.validity_days, p.status, p.attributes, p.version, p.created_at, p.updated_at`
 
 func scanProduct(row pgx.Row) (domain.Product, error) {
 	var p domain.Product
 	var attrs []byte
 	err := row.Scan(&p.ID, &p.Code, &p.CategoryID, &p.OperatorID, &p.OperatorCode, &p.Type,
-		&p.Names.FA, &p.Names.PRS, &p.Names.EN, &p.FaceValue.Amount, &p.FaceValue.Currency,
+		&p.Names.FA, &p.Names.PRS, &p.Names.PS, &p.Names.EN, &p.FaceValue.Amount, &p.FaceValue.Currency,
 		&p.DataMB, &p.ValidityDays, &p.Status, &attrs, &p.Version, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return p, err
@@ -144,11 +144,11 @@ func (r *Repo) CreateProduct(ctx context.Context, p *domain.Product) error {
 	}
 	_, err = r.pool.Exec(ctx, `INSERT INTO products
 		(id, code, category_id, operator_id, type, name_fa, name_prs, name_en, face_value, face_currency,
-		 data_mb, validity_days, status, attributes, version, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		 data_mb, validity_days, status, attributes, version, created_at, updated_at, name_ps)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 		p.ID, p.Code, p.CategoryID, p.OperatorID, p.Type, p.Names.FA, p.Names.PRS, p.Names.EN,
 		p.FaceValue.Amount, p.FaceValue.Currency, p.DataMB, p.ValidityDays, p.Status, attrs,
-		p.Version, p.CreatedAt, p.UpdatedAt)
+		p.Version, p.CreatedAt, p.UpdatedAt, p.Names.PS)
 	if pgxutil.IsUniqueViolation(err) {
 		return app.ErrDuplicateCode
 	}
@@ -173,11 +173,11 @@ func (r *Repo) UpdateProduct(ctx context.Context, id uuid.UUID, fn func(domain.P
 		tag, err := tx.Exec(ctx, `UPDATE products SET
 			code=$2, category_id=$3, operator_id=$4, type=$5, name_fa=$6, name_prs=$7, name_en=$8,
 			face_value=$9, face_currency=$10, data_mb=$11, validity_days=$12, status=$13, attributes=$14,
-			version=$15, updated_at=$16
+			version=$15, updated_at=$16, name_ps=$18
 			WHERE id=$1 AND version=$17`,
 			id, next.Code, next.CategoryID, next.OperatorID, next.Type, next.Names.FA, next.Names.PRS, next.Names.EN,
 			next.FaceValue.Amount, next.FaceValue.Currency, next.DataMB, next.ValidityDays, next.Status, attrs,
-			next.Version, next.UpdatedAt, cur.Version)
+			next.Version, next.UpdatedAt, cur.Version, next.Names.PS)
 		if pgxutil.IsUniqueViolation(err) {
 			return app.ErrDuplicateCode
 		}

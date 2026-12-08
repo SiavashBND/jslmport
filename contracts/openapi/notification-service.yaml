@@ -5,7 +5,7 @@ info:
   description: |
     Event-driven worker: consumes UserRegistered, PaymentSucceeded,
     PaymentFailed, OrderProcessing, OrderCompleted and RefundCompleted and
-    sends SMS / push using static templates (fa / prs / en). Its HTTP surface
+    sends SMS / push using static templates (fa / prs / ps / en). Its HTTP surface
     is operational plus a read-only internal lookup for the admin panel.
 servers:
   - url: http://notification-service:8107

@@ -53,6 +53,7 @@ type categoryDTO struct {
 	Slug     string     `json:"slug"`
 	NameFA   string     `json:"name_fa"`
 	NamePRS  string     `json:"name_prs"`
+	NamePS   string     `json:"name_ps"`
 	NameEN   string     `json:"name_en"`
 	ParentID *uuid.UUID `json:"parent_id"`
 }
@@ -81,6 +82,7 @@ type productDTO struct {
 	Type         string         `json:"type"`
 	NameFA       string         `json:"name_fa"`
 	NamePRS      string         `json:"name_prs"`
+	NamePS       string         `json:"name_ps"`
 	NameEN       string         `json:"name_en"`
 	FaceValue    money.Money    `json:"face_value"`
 	DataMB       *int           `json:"data_mb"`
@@ -97,7 +99,7 @@ func toProduct(p domain.Product) productDTO {
 		attrs = map[string]any{}
 	}
 	return productDTO{ID: p.ID, Code: p.Code, CategoryID: p.CategoryID, OperatorID: p.OperatorID,
-		OperatorCode: p.OperatorCode, Type: p.Type, NameFA: p.Names.FA, NamePRS: p.Names.PRS, NameEN: p.Names.EN,
+		OperatorCode: p.OperatorCode, Type: p.Type, NameFA: p.Names.FA, NamePRS: p.Names.PRS, NamePS: p.Names.PS, NameEN: p.Names.EN,
 		FaceValue: p.FaceValue, DataMB: p.DataMB, ValidityDays: p.ValidityDays, Status: p.Status,
 		Attributes: attrs, CreatedAt: p.CreatedAt.UTC(), UpdatedAt: p.UpdatedAt.UTC()}
 }
@@ -109,6 +111,7 @@ type productInput struct {
 	Type         string         `json:"type"`
 	NameFA       string         `json:"name_fa"`
 	NamePRS      string         `json:"name_prs"`
+	NamePS       string         `json:"name_ps"`
 	NameEN       string         `json:"name_en"`
 	FaceValue    money.Money    `json:"face_value"`
 	DataMB       *int           `json:"data_mb"`
@@ -130,7 +133,7 @@ func (in productInput) domain() (domain.Product, error) {
 	}
 	return domain.Product{
 		Code: in.Code, CategoryID: in.CategoryID, OperatorID: in.OperatorID, Type: in.Type,
-		Names:     domain.Names{FA: in.NameFA, PRS: in.NamePRS, EN: in.NameEN},
+		Names:     domain.Names{FA: in.NameFA, PRS: in.NamePRS, PS: in.NamePS, EN: in.NameEN},
 		FaceValue: in.FaceValue, DataMB: in.DataMB, ValidityDays: in.ValidityDays,
 		Status: in.Status, Attributes: in.Attributes,
 	}, nil
@@ -168,7 +171,7 @@ func (h *Handler) categories(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]categoryDTO, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, categoryDTO{ID: c.ID, Slug: c.Slug, NameFA: c.Names.FA, NamePRS: c.Names.PRS, NameEN: c.Names.EN, ParentID: c.ParentID})
+		out = append(out, categoryDTO{ID: c.ID, Slug: c.Slug, NameFA: c.Names.FA, NamePRS: c.Names.PRS, NamePS: c.Names.PS, NameEN: c.Names.EN, ParentID: c.ParentID})
 	}
 	publicCache(w)
 	httpx.WriteJSON(w, http.StatusOK, items[categoryDTO]{out})

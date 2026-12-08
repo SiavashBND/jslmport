@@ -328,6 +328,7 @@ type ProductSnapshot struct {
 	OperatorCode string `json:"operator_code"`
 	NameFA       string `json:"name_fa"`
 	NamePRS      string `json:"name_prs"`
+	NamePS       string `json:"name_ps"`
 	NameEN       string `json:"name_en"`
 	DataMB       *int   `json:"data_mb"`
 	ValidityDays *int   `json:"validity_days"`
