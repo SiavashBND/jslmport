@@ -116,7 +116,7 @@ services:
       - "8080:8080"
       - "8443:8443"
     networks: [public, internal]
-    depends_on: [hello-service, identity-service, catalog-service, pricing-service, order-service]
+    depends_on: [hello-service, identity-service, catalog-service, pricing-service, order-service, payment-service]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/gateway/healthz"]
       interval: 10s
@@ -217,11 +217,37 @@ services:
       PRICING_URL: http://pricing-service:8103
       CATALOG_URL: http://catalog-service:8102
       IDENTITY_URL: http://identity-service:8101
+      PAYMENT_URL: http://payment-service:8105
+      PAYMENT_RETURN_URL: http://localhost:8080/demo/
       SERVICE_CLIENT_ID: order-service
       SERVICE_CLIENT_SECRET_FILE: /run/secrets/order_service_client_secret
       JWKS_URL: http://identity-service:8101/.well-known/jwks.json
     secrets: [order_service_client_secret]
     ports: ["127.0.0.1:8104:8104"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq-init: { condition: service_completed_successfully }
+
+  payment-service:
+    <<: *go-service
+    build:
+      context: ../..
+      dockerfile: services/payment-service/Dockerfile
+    image: platform/payment-service:dev
+    environment:
+      <<: *go-env
+      HTTP_ADDR: ":8105"
+      DATABASE_URL: postgres://payment_svc:${PAYMENT_DB_PASSWORD}@postgres:5432/payment?sslmode=disable
+      MIGRATE_ON_START: "true"
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWKS_URL: http://identity-service:8101/.well-known/jwks.json
+      DEFAULT_GATEWAY: mock
+      # Public URLs as the user's browser sees them (through the gateway).
+      CALLBACK_BASE_URL: http://localhost:8080/api/v1/payments/callbacks
+      MOCK_GATEWAY_ENABLED: "true"
+      MOCK_GATEWAY_PAGE_URL: http://localhost:8080/api/v1/payments/mock-gateway
+      MOCK_GATEWAY_SECRET: ${MOCK_GATEWAY_SECRET:?}
+    ports: ["127.0.0.1:8105:8105"]
     depends_on:
       postgres: { condition: service_healthy }
       rabbitmq-init: { condition: service_completed_successfully }

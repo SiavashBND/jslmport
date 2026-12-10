@@ -134,7 +134,8 @@ paths:
         Creates a payment intent in payment-service (idempotent per order) and
         moves the order to AwaitingPayment. The client redirects the user to redirect_url.
         Payment success is decided only by server-side verification, never by the browser redirect.
-        Implemented with payment-service (M1.5).
+        Calling it again returns the same open payment. When the payment is already
+        closed (paid, failed or expired) it answers 422 PAYMENT_CLOSED.
       tags: [orders]
       parameters:
         - $ref: '#/components/parameters/OrderID'
@@ -159,9 +160,18 @@ paths:
                 properties:
                   payment_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
                   redirect_url: { type: string, format: uri }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
-        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
-        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+        '409':
+          description: INVALID_TRANSITION (order not payable) or Idempotency-Key reuse.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+        '422':
+          description: PAYMENT_CLOSED — the order's payment is already paid, failed or expired.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+        '503':
+          description: PAYMENT_UNAVAILABLE — payment-service or its gateway is unreachable; retry.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
   /internal/v1/orders:
     get:
       operationId: listOrdersInternal

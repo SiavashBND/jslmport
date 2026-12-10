@@ -26,6 +26,9 @@ type Config struct {
 	PricingURL  string
 	CatalogURL  string
 	IdentityURL string
+	PaymentURL  string
+	// PaymentReturnURL: the app page users land on after the gateway.
+	PaymentReturnURL string
 
 	// Service account used to call pricing-service.
 	ClientID         string
@@ -56,6 +59,9 @@ func Load() (Config, error) {
 		PricingURL:  env.String("PRICING_URL", "http://pricing-service:8103"),
 		CatalogURL:  env.String("CATALOG_URL", "http://catalog-service:8102"),
 		IdentityURL: env.String("IDENTITY_URL", "http://identity-service:8101"),
+		PaymentURL:  env.String("PAYMENT_URL", "http://payment-service:8105"),
+
+		PaymentReturnURL: env.String("PAYMENT_RETURN_URL", "http://localhost:8080/demo/"),
 
 		ClientID:         env.String("SERVICE_CLIENT_ID", "order-service"),
 		ClientSecretFile: env.String("SERVICE_CLIENT_SECRET_FILE", "/run/secrets/order_service_client_secret"),

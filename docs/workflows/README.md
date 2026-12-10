@@ -26,7 +26,7 @@ make lint      # golangci-lint + spectral + اعتبارسنجی اسکیمای 
 | http://localhost:15672 | RabbitMQ |
 | http://localhost:9090 | Prometheus |
 
-`make certs` علاوه بر کلید JWT، secret حساب‌های سرویس را می‌سازد (`infrastructure/secrets/svc-*.secret` و `service-clients.json` که فقط هش دارد — [ADR-0007](../architecture/adr-0007-service-accounts.md)). اگر استک را قبل از M1.4 ساخته‌اید، یک‌بار `make certs` اجرا کنید.
+`make certs` علاوه بر کلید JWT، secret حساب‌های سرویس را می‌سازد (`infrastructure/secrets/svc-*.secret` و `service-clients.json` که فقط هش دارد — [ADR-0007](../architecture/adr-0007-service-accounts.md)). اگر استک را قبل از M1.5 ساخته‌اید، یک‌بار `make certs` اجرا کنید (scope `payments:write` به حساب order-service اضافه شد) و `MOCK_GATEWAY_SECRET` را از `.env.example` به `.env` اضافه کنید.
 
 رمزها در `.env` هستند (از `.env.example` ساخته می‌شود و commit نمی‌شود؛ `make env` کلیدهای جدید `.env.example` را به `.env` موجود اضافه می‌کند). کلید امضای JWT در `infrastructure/secrets/identity-jwt.pem` با `make certs` ساخته می‌شود (gitignore).
 
@@ -58,7 +58,8 @@ make lint      # golangci-lint + spectral + اعتبارسنجی اسکیمای 
 | M1.2 catalog-service | ✅ اپراتورها، تشخیص اپراتور، بسته‌ها، کش Redis، seed — `make smoke` سبز |
 | M1.3 pricing-service | ✅ نرخ ارز، قوانین قیمت، quote ده‌دقیقه‌ای یک‌بارمصرف، seed — `make smoke` سبز |
 | M1.4 order-service | ✅ state machine، ثبت سفارش idempotent، timeline، لغو، retry/refund ادمین، outbox، لغو خودکار ۳۰ دقیقه‌ای — `make smoke` سبز |
-| M1.5 payment-service | منتظر تأیید |
+| M1.5 payment-service | ✅ payment intent، درگاه آزمایشی با صفحه بانک، callback امضاشده، verify سمت سرور، job verify، بازپرداخت idempotent، `POST /orders/{id}/pay` — `make smoke` سبز |
+| M1.6 provider-engine | منتظر تأیید — پیش‌نیاز: تطبیق اپراتورها و بسته‌ها با تأمین‌کننده (پایین) |
 
 ## تصمیم‌های باز (از کارفرما)
 
@@ -69,5 +70,5 @@ make lint      # golangci-lint + spectral + اعتبارسنجی اسکیمای 
 | رند کردن | به بالا تا ۱۰۰ تومان (`ROUND_IRR_TO=1000` ریال) — مطابق خواسته | ✔ |
 | **تطبیق اپراتورها، پیش‌شماره‌ها و بسته‌ها با تأمین‌کننده** | داده مرجع نمونه. **MTN افغانستان در آوریل ۲۰۲۵ به M1 Group منتقل شد و با نام ATOMA کار می‌کند**؛ کد، نام و پیش‌شماره‌های آن باید با تأمین‌کننده تطبیق داده شود | **قبل از شروع M1.6** |
 | بازبینی متن‌های پشتو | پیش‌نویس در [docs/i18n/pashto-review.md](../i18n/pashto-review.md) | بازبین پشتوزبان |
-| درگاه پرداخت، تأمین‌کننده شارژ، سرویس پیامک | نسخه‌های آزمایشی (mock) | M1.11، پس از بررسی حقوقی |
+| درگاه پرداخت، تأمین‌کننده شارژ، سرویس پیامک | نسخه‌های آزمایشی (mock). درگاه آزمایشی کامل است؛ درگاه واقعی فقط یک adapter تازه است ([ADR-0010](../architecture/adr-0010-payment-verification.md)) | M1.11، پس از بررسی حقوقی |
 | اتصال به حساب اپ وطندار | فقط آمادگی ([ADR-0008](../architecture/adr-0008-account-linking.md)) | نسخه دوم |

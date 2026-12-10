@@ -58,6 +58,12 @@ tr.total td{font-weight:700;border-bottom:0;font-size:15px}
 .note{font-size:13px;color:var(--soft);margin-top:10px}
 .who{font-size:13px;color:var(--soft);margin-bottom:12px}
 [hidden]{display:none!important}
+.result{text-align:center;padding:8px 0 4px}
+.r-icon{width:64px;height:64px;border-radius:50%;margin:4px auto 8px;display:grid;place-items:center;font-size:32px;font-weight:700}
+.result.ok .r-icon{background:#e3f8ea;color:var(--accent)}
+.result.bad .r-icon{background:var(--errBg);color:var(--err)}
+.result.wait .r-icon{background:#fff4d6;color:#8a6100}
+.result p{color:var(--soft);margin:0 0 6px}
 </style>
 </head>
 <body>
@@ -65,7 +71,7 @@ tr.total td{font-weight:700;border-bottom:0;font-size:15px}
   <header class="brand">
     <h1>شارژ افغانستان</h1>
     <p>نسخه آزمایشی — اتصال واقعی به سرویس‌ها</p>
-    <div class="steps" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    <div class="steps" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
   </header>
 
   <section class="card">
@@ -114,10 +120,18 @@ tr.total td{font-weight:700;border-bottom:0;font-size:15px}
       <div class="price"><span class="big" id="q-price"></span><span class="unit">تومان</span><br>
         <span class="pill" id="q-timer"></span></div>
       <table id="q-table"></table>
-      <button id="b-pay" disabled>پرداخت</button>
-      <p class="note">پرداخت در مرحله‌های بعدی ساخت (ثبت سفارش و درگاه پرداخت) فعال می‌شود. این قیمت ۱۰ دقیقه برای شما ثابت می‌ماند.</p>
+      <button id="b-pay">ثبت سفارش و پرداخت</button>
+      <p class="note">این قیمت ۱۰ دقیقه برای شما ثابت می‌ماند. پرداخت در این نسخه با درگاه آزمایشی است و پول واقعی جابه‌جا نمی‌شود.</p>
       <button class="ghost" id="b-back">انتخاب بسته دیگر</button>
       <div class="err" id="e-quote"></div>
+    </div>
+
+    <!-- 5. back from the bank -->
+    <div id="s-result" hidden>
+      <div class="result" id="r-box"><div class="r-icon" id="r-icon"></div><h2 id="r-title"></h2><p id="r-text"></p></div>
+      <table id="r-table"></table>
+      <p class="note" id="r-note"></p>
+      <button id="b-again">خرید دوباره</button>
     </div>
   </section>
 </main>
@@ -143,6 +157,11 @@ const MESSAGES = {
   FX_RATE_UNAVAILABLE: "نرخ ارز فعلاً ثبت نشده است.",
   PRODUCT_UNAVAILABLE: "این بسته در دسترس نیست.",
   CATALOG_UNAVAILABLE: "سرویس فهرست بسته‌ها موقتاً در دسترس نیست.",
+  QUOTE_EXPIRED: "اعتبار این قیمت تمام شد؛ بسته را دوباره انتخاب کنید.",
+  QUOTE_ALREADY_CONSUMED: "با این قیمت قبلاً سفارش ثبت شده است.",
+  PAYMENT_UNAVAILABLE: "درگاه پرداخت موقتاً در دسترس نیست؛ دوباره تلاش کنید.",
+  PAYMENT_CLOSED: "پرداخت این سفارش بسته شده است.",
+  INVALID_TRANSITION: "این سفارش دیگر قابل پرداخت نیست.",
 };
 
 async function api(method, path, body, auth) {
@@ -160,7 +179,7 @@ async function api(method, path, body, auth) {
 }
 
 function show(step) {
-  ["s-phone", "s-code", "s-shop", "s-quote"].forEach((id, i) => {
+  ["s-phone", "s-code", "s-shop", "s-quote", "s-result"].forEach((id, i) => {
     $(id).hidden = id !== step;
     if (id === step) document.querySelectorAll(".steps span").forEach((s, j) => s.classList.toggle("on", j <= i));
   });
@@ -174,6 +193,14 @@ function normalizeIranPhone(v) {
   if (p.startsWith("0098")) p = "+" + p.slice(2);
   else if (p.startsWith("09")) p = "+98" + p.slice(1);
   else if (p.startsWith("9") && p.length === 10) p = "+98" + p;
+  return p;
+}
+
+// Orders take E.164 (+937XXXXXXXX); people type 07…, 0093… or 93….
+function normalizeAfghanPhone(p) {
+  if (p.startsWith("0093")) return "+" + p.slice(2);
+  if (p.startsWith("93")) return "+" + p;
+  if (p.startsWith("0")) return "+93" + p.slice(1);
   return p;
 }
 
@@ -215,7 +242,7 @@ async function detect() {
   if (raw.replace(/\D/g, "").length < 9) return;
   try {
     const op = await api("GET", "/api/v1/catalog/operators/detect?msisdn=" + encodeURIComponent(raw));
-    state.operator = op; state.msisdn = raw;
+    state.operator = op; state.msisdn = normalizeAfghanPhone(raw);
     $("op-name").textContent = op.name;
     $("op-dot").textContent = op.code.slice(0, 2);
     $("op").classList.add("show");
@@ -255,6 +282,7 @@ async function quote(p, btn) {
   await busy(btn, async () => {
     try {
       const q = await api("POST", "/api/v1/pricing/quote", { product_id: p.id, pay_currency: "IRR" }, true);
+      state.quote = q; state.orderKey = null;
       renderQuote(p, q); show("s-quote");
     } catch (e) { error("e-msisdn", e.message); }
   });
@@ -294,9 +322,69 @@ function renderQuote(p, q) {
 }
 
 $("b-back").onclick = () => { clearInterval(state.timer); show("s-shop"); };
+
+// 4 → bank: place the order (idempotent), open its payment, go to the bank.
+$("b-pay").onclick = () => busy($("b-pay"), async () => {
+  error("e-quote");
+  try {
+    state.orderKey = state.orderKey || crypto.randomUUID();
+    const o = await apiKey("POST", "/api/v1/orders", { quote_id: state.quote.id, recipient_msisdn: state.msisdn }, state.orderKey);
+    const pay = await apiKey("POST", "/api/v1/orders/" + o.id + "/pay", null, "pay-" + o.id);
+    // The page reloads when the bank sends the user back: keep the session.
+    sessionStorage.setItem("demo-token", state.token);
+    location.href = pay.redirect_url;
+  } catch (e) { error("e-quote", e.message); }
+});
+
+async function apiKey(method, path, body, key) {
+  const headers = { "content-type": "application/json", "idempotency-key": key, authorization: "Bearer " + state.token };
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const code = data.error?.code || "ERROR";
+    throw Object.assign(new Error(MESSAGES[code] || data.error?.message || "خطای ناشناخته"), { code });
+  }
+  return data;
+}
+
+const ORDER_STATUS = {
+  Created: "ثبت شده", AwaitingPayment: "در انتظار ثبت نتیجه پرداخت", Paid: "پرداخت شده", Processing: "در حال ارسال شارژ",
+  Completed: "تکمیل شده", Cancelled: "لغو شده", PaymentFailed: "پرداخت ناموفق", SupplierFailed: "ارسال ناموفق",
+  RefundPending: "در حال بازگشت وجه", Refunded: "وجه بازگشت داده شد",
+};
+const RESULT = {
+  succeeded: ["ok", "✓", "پرداخت تأیید شد", "بانک پرداخت را تأیید کرد (استعلام مستقیم سرور با بانک، نه از روی مرورگر)."],
+  failed: ["bad", "✕", "پرداخت انجام نشد", "پرداخت رد یا لغو شد و مبلغی از حساب شما کم نشده است."],
+  expired: ["bad", "⏱", "مهلت پرداخت تمام شد", "زمان پرداخت این سفارش گذشت؛ دوباره سفارش دهید."],
+  pending: ["wait", "…", "در حال بررسی پرداخت", "نتیجه هنوز از بانک نرسیده؛ سیستم خودش چند دقیقه بعد از بانک استعلام می‌کند."],
+};
+
+// Back from the bank: /demo/?order_id=…&payment_status=… (display only).
+async function showResult(params) {
+  state.token = sessionStorage.getItem("demo-token");
+  const [cls, icon, title, text] = RESULT[params.get("payment_status")] || RESULT.pending;
+  $("r-box").className = "result " + cls; $("r-icon").textContent = icon;
+  $("r-title").textContent = title; $("r-text").textContent = text;
+  show("s-result");
+  history.replaceState(null, "", location.pathname);
+  if (!state.token) return;
+  try {
+    const o = await api("GET", "/api/v1/orders/" + encodeURIComponent(params.get("order_id")), null, true);
+    const to = document.createElement("bdi"); to.dir = "ltr"; to.textContent = fa(o.recipient_msisdn);
+    const rows = [["شماره سفارش", fa(o.order_no)], ["بسته", fa(o.product_snapshot.name_fa)], ["گیرنده", to],
+      ["مبلغ", toman(o.pay_amount.amount) + " تومان"], ["وضعیت سفارش", ORDER_STATUS[o.status] || o.status]];
+    const t = $("r-table"); t.textContent = "";
+    rows.forEach(([k, v]) => { const tr = t.insertRow(); tr.insertCell().textContent = k; tr.insertCell().append(v); });
+    $("r-note").textContent = cls === "ok"
+      ? "ثبت خودکار نتیجه پرداخت در سفارش و ارسال شارژ به شماره افغانستان در مرحله‌های بعدی ساخت (۶ و ۷) فعال می‌شود."
+      : "";
+  } catch (e) { $("r-note").textContent = e.message; }
+}
+$("b-again").onclick = () => { if (state.token) { show("s-shop"); } else { show("s-phone"); } };
 $("phone").addEventListener("keydown", (e) => { if (e.key === "Enter") $("b-otp").click(); });
 $("code").addEventListener("keydown", (e) => { if (e.key === "Enter") $("b-verify").click(); });
-show("s-phone");
+const params = new URLSearchParams(location.search);
+if (params.get("order_id")) showResult(params); else show("s-phone");
 </script>
 </body>
 </html>

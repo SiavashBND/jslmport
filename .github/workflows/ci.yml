@@ -59,6 +59,13 @@ jobs:
               - 'contracts/openapi/order-service.yaml'
               - 'contracts/openapi/components/**'
               - '.golangci.yml'
+            services/payment-service:
+              - 'services/payment-service/**'
+              - 'shared/go/**'
+              - 'contracts/openapi/payment-service.yaml'
+              - 'contracts/openapi/components/**'
+              - 'contracts/events/**'
+              - '.golangci.yml'
       - id: other
         uses: dorny/paths-filter@v3
         with:
@@ -147,7 +154,7 @@ jobs:
       - name: Validate nginx config
         run: |
           scripts/gen-dev-certs.sh
-          docker run --rm --add-host hello-service:127.0.0.1 --add-host identity-service:127.0.0.1 --add-host catalog-service:127.0.0.1 --add-host pricing-service:127.0.0.1 --add-host order-service:127.0.0.1 \
+          docker run --rm --add-host hello-service:127.0.0.1 --add-host identity-service:127.0.0.1 --add-host catalog-service:127.0.0.1 --add-host pricing-service:127.0.0.1 --add-host order-service:127.0.0.1 --add-host payment-service:127.0.0.1 \
             -v "$PWD/infrastructure/gateway/nginx.conf:/etc/nginx/nginx.conf:ro" \
             -v "$PWD/infrastructure/gateway/conf.d:/etc/nginx/conf.d:ro" \
             -v "$PWD/infrastructure/gateway/certs:/etc/nginx/certs:ro" \

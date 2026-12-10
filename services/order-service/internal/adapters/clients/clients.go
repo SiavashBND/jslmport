@@ -79,15 +79,19 @@ func (p *Pricing) Consume(ctx context.Context, quoteID, orderID, userID uuid.UUI
 	return d.toApp(), nil
 }
 
-// call sends one request with a service token; after a 401 it fetches a
-// fresh token and tries once more.
 func (p *Pricing) call(ctx context.Context, method, path string, body []byte, idemKey string, out any) (int, error) {
+	return tokenCall(ctx, p.HTTP, p.Tokens, "pricing", method, strings.TrimRight(p.BaseURL, "/")+path, body, idemKey, out)
+}
+
+// tokenCall sends one request with a service token; after a 401 it fetches
+// a fresh token and tries once more.
+func tokenCall(ctx context.Context, hc *httpclient.Client, tokens TokenSource, peer, method, u string, body []byte, idemKey string, out any) (int, error) {
 	for attempt := 0; ; attempt++ {
-		tok, err := p.Tokens.Token(ctx)
+		tok, err := tokens.Token(ctx)
 		if err != nil {
 			return 0, err
 		}
-		req, err := httpclient.NewJSONRequest(ctx, method, strings.TrimRight(p.BaseURL, "/")+path, body)
+		req, err := httpclient.NewJSONRequest(ctx, method, u, body)
 		if err != nil {
 			return 0, err
 		}
@@ -95,17 +99,43 @@ func (p *Pricing) call(ctx context.Context, method, path string, body []byte, id
 		if idemKey != "" {
 			req.Header.Set(idempotency.Header, idemKey)
 		}
-		res, err := p.HTTP.Do(req)
+		res, err := hc.Do(req)
 		if err != nil {
-			return 0, fmt.Errorf("pricing: %w", err)
+			return 0, fmt.Errorf("%s: %w", peer, err)
 		}
-		status, err := decode(res, out, "pricing")
+		status, err := decode(res, out, peer)
 		if status == http.StatusUnauthorized && attempt == 0 {
-			p.Tokens.Invalidate()
+			tokens.Invalidate()
 			continue
 		}
 		return status, err
 	}
+}
+
+// Payments is payment-service's internal API.
+type Payments struct {
+	BaseURL string // http://payment-service:8105
+	HTTP    *httpclient.Client
+	Tokens  TokenSource
+}
+
+var _ app.Payments = (*Payments)(nil)
+
+func (p *Payments) CreateIntent(ctx context.Context, req app.PaymentRequest) (*app.PaymentIntent, error) {
+	in := map[string]any{"order_id": req.OrderID, "user_id": req.UserID, "amount": req.Amount, "return_url": req.ReturnURL}
+	if req.Gateway != "" {
+		in["gateway"] = req.Gateway
+	}
+	body, _ := json.Marshal(in)
+	var out app.PaymentIntent
+	// payment-service is idempotent per order; the key makes retries of
+	// this exact request safe as well.
+	key := "pay-" + req.OrderID.String() + "-" + req.Gateway
+	if _, err := tokenCall(ctx, p.HTTP, p.Tokens, "payment", http.MethodPost,
+		strings.TrimRight(p.BaseURL, "/")+"/internal/v1/payments/intents", body, key, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // decode reads a 2xx body into out, or turns a 4xx error body into an

@@ -491,7 +491,7 @@ make demo          # up + seed + باز کردن پنل و اپ دمو
 - [x] **M1.2** catalog-service: اپراتورها، تشخیص اپراتور، بسته‌ها + seed
 - [x] **M1.3** pricing-service: نرخ ارز، قوانین، quote با انقضا و consume
 - [x] **M1.4** order-service: state machine (اول تست‌ها)، ایجاد سفارش idempotent، timeline، outbox
-- [ ] **M1.5** payment-service: intent، mock gateway (با صفحه پرداخت ساختگی)، callback، verify job
+- [x] **M1.5** payment-service: intent، mock gateway (با صفحه پرداخت ساختگی)، callback، verify job
 - [ ] **M1.6** provider-engine: interface، mock provider قابل تنظیم، retry/breaker/fallback، polling
 - [ ] **M1.7** اتصال Saga: رویدادها بین order ↔ payment ↔ provider + سناریوهای شکست
 - [ ] **M1.8** notification-service: SMS برای پرداخت، تکمیل، شکست/بازپرداخت

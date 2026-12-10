@@ -79,6 +79,17 @@ pricing داده محصول را از API عمومی catalog می‌خواند (
 
 ایندکس یکتای `price_snapshot->>'quote_id'` تضمین می‌کند هر quote فقط یک سفارش داشته باشد، حتی اگر pricing اشتباه کند.
 
+## payment (M1.5)
+
+| جدول | توضیح |
+|---|---|
+| `payment_intents` | یک ردیف برای هر سفارش (`order_id` UNIQUE). `status`: created → redirected → succeeded / failed / expired، و succeeded → partially_refunded → refunded. `authority` (شناسه جلسه بانک، یکتا برای هر درگاه)، `gateway_reference` (شماره پیگیری بانک)، `refunded_amount` (CHECK: بیشتر از مبلغ نیست)، `expires_at`، `version` |
+| `payment_attempts` | فقط افزودنی: هر فراخوانی بانک (create / verify / refund) با نتیجه و latency |
+| `gateway_callbacks` | فقط افزودنی: هر callback همان‌طور که رسیده، همراه `signature_valid` و `remote_ip`؛ جعلی‌ها هم ذخیره می‌شوند |
+| `refunds` | `refund_ref` یکتا (= `Idempotency-Key`)، `status` (pending / completed / failed) |
+| `outbox`, `processed_events`, `idempotency_keys` | الگوهای مشترک |
+| schema `mockgw` (`sessions`, `refunds`) | فقط برای درگاه آزمایشی (dev و دمو). جدا از داده پرداخت است و در prod استفاده نمی‌شود |
+
 ## قواعد
 
 - پول: `BIGINT` + ستون ارز؛ نرخ: `numeric(20,8)` ([ADR-0004](../architecture/adr-0004-money-model.md)).

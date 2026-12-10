@@ -97,14 +97,17 @@ func run(args []string) error {
 	peerHTTP := httpclient.New(httpclient.Options{Timeout: 3 * time.Second})
 	tokens := &auth.ClientCredentials{
 		URL: cfg.IdentityURL + "/internal/v1/auth/token", ClientID: cfg.ClientID, ClientSecret: secret,
-		Scopes: []string{"pricing:consume"}, HTTP: peerHTTP,
+		Scopes: []string{"pricing:consume", "payments:write"}, HTTP: peerHTTP,
 	}
 	svc := &app.Service{
-		Repo:       postgres.New(pool),
-		Pricing:    &clients.Pricing{BaseURL: cfg.PricingURL, HTTP: peerHTTP, Tokens: tokens},
-		Catalog:    &clients.Catalog{BaseURL: cfg.CatalogURL, HTTP: peerHTTP},
-		Log:        log,
-		StuckAfter: cfg.StuckAfter,
+		Repo:    postgres.New(pool),
+		Pricing: &clients.Pricing{BaseURL: cfg.PricingURL, HTTP: peerHTTP, Tokens: tokens},
+		Catalog: &clients.Catalog{BaseURL: cfg.CatalogURL, HTTP: peerHTTP},
+		// Opening a gateway session can take a few seconds.
+		Payments:         &clients.Payments{BaseURL: cfg.PaymentURL, HTTP: httpclient.New(httpclient.Options{Timeout: 10 * time.Second}), Tokens: tokens},
+		PaymentReturnURL: cfg.PaymentReturnURL,
+		Log:              log,
+		StuckAfter:       cfg.StuckAfter,
 	}
 	handler := &httpadapter.Handler{
 		Svc: svc,

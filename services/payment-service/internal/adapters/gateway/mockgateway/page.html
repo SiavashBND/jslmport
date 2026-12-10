@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>درگاه پرداخت آزمایشی</title>
+<style>
+@font-face{font-family:Vazirmatn;src:url(/demo/fonts/Vazirmatn-Regular.woff2) format("woff2");font-weight:400}
+@font-face{font-family:Vazirmatn;src:url(/demo/fonts/Vazirmatn-Bold.woff2) format("woff2");font-weight:700}
+*{box-sizing:border-box}
+body{margin:0;background:#eef1f6;color:#14213d;font:16px/1.7 Vazirmatn,Tahoma,sans-serif;display:flex;justify-content:center;padding:24px 12px}
+.w{width:100%;max-width:420px}
+.bank{background:#14213d;color:#fff;border-radius:18px 18px 0 0;padding:18px 22px}
+.bank b{font-size:19px}.bank small{display:block;opacity:.75;font-size:13px}
+.test{background:#ffe8a3;color:#5c4400;font-size:13px;padding:6px 22px}
+.c{background:#fff;border-radius:0 0 18px 18px;padding:22px;box-shadow:0 6px 24px rgba(20,33,61,.08)}
+.amt{font-size:30px;font-weight:700;margin:4px 0 2px}.lbl{color:#5d6680;font-size:14px}
+.card{margin:18px 0;padding:14px;border:1.5px dashed #c9cfdd;border-radius:12px;color:#5d6680;font-size:14px}
+.card code{direction:ltr;display:inline-block;letter-spacing:2px;color:#14213d}
+button,a.btn{display:block;width:100%;font:inherit;font-weight:700;padding:13px;margin-top:10px;border-radius:12px;border:0;cursor:pointer;text-align:center;text-decoration:none}
+.ok{background:#1b7f4b;color:#fff}.no{background:#fff;color:#b3261e;border:1.5px solid #f0c8c4}
+.ghost{background:#fff;color:#5d6680;border:1.5px solid #dde1ea;font-weight:400}
+.msg{background:#f4f6fa;border-radius:12px;padding:12px 14px;margin-top:12px}
+.ref{direction:ltr;font-weight:700}
+.auth{direction:ltr;font-size:12px;color:#8b93a7;margin-top:16px;text-align:left}
+</style></head><body><div class="w">
+<div class="bank"><b>درگاه پرداخت آزمایشی</b><small>شبیه‌ساز بانک برای توسعه و نمایش</small></div>
+<div class="test">نسخه آزمایشی — هیچ پول واقعی جابه‌جا نمی‌شود و اطلاعات کارت گرفته نمی‌شود.</div>
+<div class="c">
+{{if .Toman}}<div class="lbl">مبلغ قابل پرداخت</div><div class="amt">{{.Toman}} تومان</div>{{end}}
+{{if eq .Status "pending"}}
+<div class="card">در درگاه واقعی اینجا شماره کارت و رمز دوم وارد می‌شود.<br>شماره کارت نمونه: <code>6037-****-****-1234</code></div>
+<form method="post">
+<button class="ok" name="action" value="pay">پرداخت موفق</button>
+<button class="no" name="action" value="decline">رد شدن توسط بانک</button>
+<button class="ghost" name="action" value="cancel">انصراف از پرداخت</button>
+<button class="ghost" name="action" value="pay_no_return">پرداخت، ولی بستن مرورگر (بدون بازگشت)</button>
+</form>
+{{else}}
+<div class="msg">{{.Message}}</div>
+{{if .Reference}}<div class="msg">شماره پیگیری بانک: <span class="ref">{{.Reference}}</span><br>فروشگاه این پرداخت را خودش از بانک استعلام می‌کند.</div>{{end}}
+{{if .ReturnURL}}<a class="btn ghost" href="{{.ReturnURL}}">بازگشت به فروشگاه</a>{{end}}
+{{end}}
+{{if .Authority}}<div class="auth">{{.Authority}}</div>{{end}}
+</div></div></body></html>

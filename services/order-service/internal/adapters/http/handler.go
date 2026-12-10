@@ -42,7 +42,8 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Get("/api/v1/orders/{id}", h.getMine)
 		r.Get("/api/v1/orders/{id}/timeline", h.timelineMine)
 		r.Post("/api/v1/orders/{id}/cancel", h.cancelMine)
-		// POST /api/v1/orders/{id}/pay arrives with payment-service (M1.5).
+		r.With(idempotency.Middleware(h.Idempotency, idempotency.Options{Scope: scopeBySubject("user")})).
+			Post("/api/v1/orders/{id}/pay", h.pay)
 	})
 
 	r.Route("/internal/v1/orders", func(r chi.Router) {
@@ -307,6 +308,33 @@ func (h *Handler) cancelMine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, toOrder(o))
+}
+
+func (h *Handler) pay(w http.ResponseWriter, r *http.Request) {
+	uid, err := userID(r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	id, ok := orderID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Gateway string `json:"gateway"`
+	}
+	if r.ContentLength != 0 {
+		if err := httpx.DecodeJSON(w, r, &in); err != nil {
+			apperr.Write(w, r, err)
+			return
+		}
+	}
+	res, err := h.Svc.Pay(r.Context(), id, uid, strings.TrimSpace(in.Gateway))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"payment_id": res.PaymentID, "redirect_url": res.RedirectURL})
 }
 
 // ---- internal (admin) handlers ---------------------------------------------------

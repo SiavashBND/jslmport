@@ -14,14 +14,22 @@ servers:
     description: Internal network
 tags:
   - name: payments
+    description: Public gateway callbacks.
   - name: payments-internal
+    description: Intents and refunds for order-service and the admin panel (service tokens).
+  - name: mock-gateway
+    description: Simulated bank for development and demos; disabled in production.
   - name: ops
 paths:
   /internal/v1/payments/intents:
     post:
       operationId: createPaymentIntent
       summary: Create a payment intent (order-service)
-      description: Idempotent per Idempotency-Key; one active intent per order.
+      description: |
+        One intent per order: asking again for the same order returns the same
+        intent (200), and retries opening the gateway session if that failed
+        before. The same order with a different user, amount or gateway is 409
+        PAYMENT_INTENT_MISMATCH. Payments are taken in IRR. Scope payments:write.
       tags: [payments-internal]
       security: [{ serviceAuth: [] }]
       parameters: [{ $ref: './components/common.yaml#/components/parameters/IdempotencyKey' }]
@@ -40,17 +48,29 @@ paths:
                 gateway: { type: string, examples: [mock] }
                 return_url: { type: string, format: uri, description: Where the user lands after the gateway (display only). }
       responses:
+        '200':
+          description: The order's existing intent.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PaymentIntent' } } }
         '201':
-          description: Intent created.
+          description: Intent created; redirect the user to redirect_url.
+          headers:
+            Location: { schema: { type: string } }
           content: { application/json: { schema: { $ref: '#/components/schemas/PaymentIntent' } } }
         '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
-        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+        '422':
+          description: UNKNOWN_GATEWAY, or PAYMENT_CLOSED when the time to pay is over.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+        '503':
+          description: PAYMENT_GATEWAY_UNAVAILABLE — the gateway did not open a session; retry.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
   /internal/v1/payments/{id}:
     get:
       operationId: getPayment
       summary: Get a payment intent
-      description: Includes attempts and refunds.
+      description: Includes its refunds. Scopes payments:read, payments:write, payments:refund or admin.
       tags: [payments-internal]
       security: [{ serviceAuth: [] }]
       parameters: [{ $ref: '#/components/parameters/PaymentID' }]
@@ -58,12 +78,19 @@ paths:
         '200':
           description: Payment.
           content: { application/json: { schema: { $ref: '#/components/schemas/PaymentIntent' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
   /internal/v1/payments/{id}/refund:
     post:
       operationId: refundPayment
       summary: Refund a payment
-      description: Idempotent; emits RefundCompleted when the gateway confirms.
+      description: |
+        Idempotent: the Idempotency-Key is the refund reference, so a retry never
+        refunds twice. Only a verified payment can be refunded, up to what is left
+        of it (partial refunds allowed). Emits RefundCompleted when the gateway
+        confirms. When the gateway does not answer, the refund stays pending and
+        the call returns 503: retry with the same key. Scopes payments:refund or admin.
       tags: [payments-internal]
       security: [{ serviceAuth: [] }]
       parameters:
@@ -82,51 +109,113 @@ paths:
                 reason: { type: string }
       responses:
         '202':
-          description: Refund accepted.
+          description: Refund recorded (completed, or failed when the gateway refused it).
           content: { application/json: { schema: { $ref: '#/components/schemas/Refund' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
-        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+        '422':
+          description: PAYMENT_NOT_REFUNDABLE (not a verified payment) or REFUND_EXCEEDS_PAYMENT.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+        '503':
+          description: PAYMENT_GATEWAY_UNAVAILABLE — refund pending; retry with the same Idempotency-Key.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
   /api/v1/payments/callbacks/{provider}:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema: { type: string, examples: [mock] }
     post:
       operationId: paymentCallback
       summary: Gateway callback (public)
       description: |
-        Stored raw in gateway_callbacks with signature validity, then verified
-        server-to-server with the gateway. Duplicate callbacks have no second
-        effect. The response only drives the browser redirect.
+        Stored raw in gateway_callbacks with its signature validity and source IP,
+        then the payment is verified server to server with the gateway; the
+        callback's own claim (OK/NOK) never decides it. A repeated callback has no
+        second effect. The response only sends the browser back to the app's
+        return_url with payment_id, order_id and payment_status
+        (succeeded | failed | expired | pending), which is for display only.
       tags: [payments]
       security: []
-      parameters:
-        - name: provider
-          in: path
-          required: true
-          schema: { type: string, examples: [mock] }
+      requestBody:
+        required: false
+        content:
+          application/x-www-form-urlencoded:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '302': { $ref: '#/components/responses/BackToApp' }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '403':
+          description: INVALID_CALLBACK_SIGNATURE or CALLBACK_IP_NOT_ALLOWED.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+    get:
+      operationId: paymentCallbackGet
+      summary: Gateway callback via GET (public)
+      description: Most gateways send the browser back with query parameters; same handling as POST.
+      tags: [payments]
+      security: []
+      responses:
+        '302': { $ref: '#/components/responses/BackToApp' }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '403':
+          description: INVALID_CALLBACK_SIGNATURE or CALLBACK_IP_NOT_ALLOWED.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /api/v1/payments/mock-gateway/{authority}:
+    parameters:
+      - name: authority
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: mockGatewayPage
+      summary: Simulated bank payment page (dev/demo only)
+      description: |
+        Served only when MOCK_GATEWAY_ENABLED (never in prod). Shows the amount in
+        toman and the choices pay / decline / cancel / pay without returning.
+      tags: [mock-gateway]
+      security: []
+      responses:
+        '200':
+          description: HTML page.
+          content: { text/html: { schema: { type: string } } }
+        '404':
+          description: Unknown session (HTML page).
+          content: { text/html: { schema: { type: string } } }
+    post:
+      operationId: mockGatewayAct
+      summary: The user's choice on the simulated bank page (dev/demo only)
+      description: |
+        pay / decline / cancel redirect the browser to the merchant callback with
+        Authority, Status (OK | NOK) and Sig (HMAC). pay_no_return marks the
+        session paid without any callback, so the verify job has to find it.
+      tags: [mock-gateway]
+      security: []
       requestBody:
         required: true
         content:
           application/x-www-form-urlencoded:
-            schema: { type: object, additionalProperties: true }
-          application/json:
-            schema: { type: object, additionalProperties: true }
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [pay, decline, cancel, pay_no_return] }
       responses:
-        '302': { description: Redirect to the app result page. }
-        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
-        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
-    get:
-      operationId: paymentCallbackGet
-      summary: Gateway callback via GET (public)
-      description: Some gateways redirect with query parameters; same handling as POST.
-      tags: [payments]
-      security: []
-      parameters:
-        - name: provider
-          in: path
-          required: true
-          schema: { type: string }
-      responses:
-        '302': { description: Redirect to the app result page. }
-        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '200':
+          description: pay_no_return result page (HTML).
+          content: { text/html: { schema: { type: string } } }
+        '303': { description: Back to the merchant callback. }
+        '400': { description: Unknown action. }
+        '404':
+          description: Unknown session (HTML page).
+          content: { text/html: { schema: { type: string } } }
+        '410':
+          description: The time to pay is over (HTML page).
+          content: { text/html: { schema: { type: string } } }
   /healthz:
     get:
       operationId: healthz
@@ -166,31 +255,58 @@ components:
       in: path
       required: true
       schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
+  responses:
+    BackToApp:
+      description: Redirect to the app's return_url with payment_id, order_id and payment_status.
+      headers:
+        Location: { schema: { type: string } }
   schemas:
     PaymentStatus:
       type: string
-      enum: [created, redirected, verifying, succeeded, failed, expired, refunded, partially_refunded]
+      description: |
+        created → redirected → succeeded | failed | expired; succeeded →
+        partially_refunded → refunded. created means the gateway session is not
+        open yet (opening it is retried on the next create call).
+      enum: [created, redirected, succeeded, failed, expired, partially_refunded, refunded]
+    FailureReason:
+      type: string
+      enum: [cancelled_by_user, declined, verify_failed, expired, gateway_error]
     PaymentIntent:
       type: object
-      required: [id, order_id, user_id, amount, gateway, status, created_at]
+      required: [id, order_id, user_id, amount, refunded_amount, gateway, status, redirect_url, gateway_reference, failure_reason, expires_at, created_at, verified_at]
       properties:
         id: { $ref: './components/common.yaml#/components/schemas/UUID' }
         order_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
         user_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
         amount: { $ref: './components/common.yaml#/components/schemas/Money' }
+        refunded_amount: { $ref: './components/common.yaml#/components/schemas/Money' }
         gateway: { type: string }
         status: { $ref: '#/components/schemas/PaymentStatus' }
-        redirect_url: { type: [string, 'null'], format: uri }
-        gateway_reference: { type: [string, 'null'], description: Gateway tracking/reference number after verify. }
-        failure_reason: { type: [string, 'null'] }
+        redirect_url:
+          type: [string, 'null']
+          format: uri
+          description: Set only while the payment can still be paid (status redirected).
+        gateway_reference: { type: [string, 'null'], description: The bank's tracking number after a successful verify. }
+        failure_reason:
+          oneOf: [{ $ref: '#/components/schemas/FailureReason' }, { type: 'null' }]
+        expires_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
         created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
         verified_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+        refunds:
+          type: array
+          description: Only on GET /internal/v1/payments/{id}.
+          items: { $ref: '#/components/schemas/Refund' }
     Refund:
       type: object
-      required: [id, payment_id, amount, status, created_at]
+      required: [id, payment_id, refund_ref, amount, reason, status, gateway_reference, failure_reason, created_at, completed_at]
       properties:
         id: { $ref: './components/common.yaml#/components/schemas/UUID' }
         payment_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        refund_ref: { type: string, description: The caller's Idempotency-Key. }
         amount: { $ref: './components/common.yaml#/components/schemas/Money' }
+        reason: { type: string }
         status: { type: string, enum: [pending, completed, failed] }
+        gateway_reference: { type: [string, 'null'] }
+        failure_reason: { type: [string, 'null'] }
         created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        completed_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }

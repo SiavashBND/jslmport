@@ -123,7 +123,7 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
 - لغو فقط در `Created` و `AwaitingPayment`. سفارش پرداخت‌نشده بعد از ۳۰ دقیقه خودکار لغو می‌شود.
 - هر انتقال در یک تراکنش: به‌روزرسانی سفارش (با `version`) + ردیف تاریخچه + رویداد در outbox. همه رویدادهای یک سفارش یک `correlation_id` دارند.
 - داخلی (توکن سرویس): فهرست/جزئیات/timeline با `orders:read`؛ لغو ادمین با `orders:write`؛ `retry` (SupplierFailed → Processing) و `refund` (SupplierFailed → RefundPending + رویداد `RefundRequested`) فقط با `admin` و `Idempotency-Key`. `?stuck=true`: سفارش‌های `Processing` بیش از ۱۰ دقیقه و `SupplierFailed`.
-- `POST /api/v1/orders/{id}/pay` همراه payment-service در M1.5 فعال می‌شود.
+- `POST /api/v1/orders/{id}/pay` (با `Idempotency-Key`) پرداخت سفارش را در payment-service باز می‌کند، سفارش را به `AwaitingPayment` می‌برد و `{payment_id, redirect_url}` برمی‌گرداند. تکرار آن همان پرداخت را برمی‌گرداند. اگر پرداخت قبلاً بسته شده باشد: 422 `PAYMENT_CLOSED`.
 
 | کد خطا | HTTP | معنی |
 |---|---|---|
@@ -135,7 +135,34 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
 | `INVALID_TRANSITION` | 409 | انتقال وضعیت مجاز نیست (`details.from`, `details.to`) |
 | `CONCURRENT_MODIFICATION` | 409 | سفارش هم‌زمان تغییر کرد؛ دوباره تلاش کنید |
 | `PAYMENT_NOT_FOUND` | 422 | بازپرداخت سفارشی که پرداخت ندارد |
-| `PRICING_UNAVAILABLE` / `CATALOG_UNAVAILABLE` | 503 | سرویس مقابل در دسترس نیست؛ کلید آزاد می‌شود و می‌توان دوباره تلاش کرد |
+| `PRICING_UNAVAILABLE` / `CATALOG_UNAVAILABLE` / `PAYMENT_UNAVAILABLE` | 503 | سرویس مقابل در دسترس نیست؛ کلید آزاد می‌شود و می‌توان دوباره تلاش کرد |
+| `PAYMENT_CLOSED` | 422 | پرداخت این سفارش قبلاً بسته شده (موفق، ناموفق یا منقضی) |
+
+## payment-service (M1.5)
+
+قرارداد: [`payment-service.yaml`](../../contracts/openapi/payment-service.yaml). تصمیم‌ها: [ADR-0010](../architecture/adr-0010-payment-verification.md).
+
+مسیر کاربر: `POST /api/v1/orders/{id}/pay` ← `redirect_url` (صفحه بانک) ← بانک مرورگر را به `/api/v1/payments/callbacks/{gateway}` برمی‌گرداند ← verify سمت سرور ← redirect به `return_url` اپ با `payment_id`، `order_id` و `payment_status` (`succeeded` | `failed` | `expired` | `pending`؛ فقط برای نمایش).
+
+- **عمومی (از Gateway):**
+  - `GET|POST /api/v1/payments/callbacks/{gateway}`: callback بانک. همان‌طور که رسیده ذخیره می‌شود، امضا و IP بررسی می‌شود، و بعد verify انجام می‌شود. callback تکراری اثر دوم ندارد.
+  - `/api/v1/payments/mock-gateway/{authority}`: صفحه بانک آزمایشی؛ فقط وقتی `MOCK_GATEWAY_ENABLED` روشن باشد (هرگز در prod).
+- **داخلی (توکن سرویس):**
+  - `POST /internal/v1/payments/intents` با `payments:write` و `Idempotency-Key`. برای هر سفارش فقط یک پرداخت ساخته می‌شود؛ درخواست دوباره همان را برمی‌گرداند (200).
+  - `GET /internal/v1/payments/{id}`: پرداخت به‌همراه بازپرداخت‌هایش.
+  - `POST /internal/v1/payments/{id}/refund` با `payments:refund` یا `admin` و `Idempotency-Key`. این کلید مرجع بازپرداخت است.
+- مبلغ فقط IRR است. مهلت پرداخت ۲۰ دقیقه است (`PAYMENT_TTL`، کمتر از لغو ۳۰ دقیقه‌ای سفارش). job verify هر دقیقه پرداخت‌هایی را که ۱۵ دقیقه بی‌خبر مانده‌اند بررسی می‌کند.
+- رویدادها: `PaymentSucceeded`، `PaymentFailed` (`reason`: `declined` / `cancelled_by_user` / `verify_failed` / `expired`)، `RefundCompleted`. همه با `correlation_id` همان سفارش منتشر می‌شوند. مصرف آن‌ها در order-service در M1.7 اضافه می‌شود.
+
+| کد خطا | HTTP | معنی |
+|---|---|---|
+| `PAYMENT_INTENT_MISMATCH` | 409 | سفارش قبلاً پرداختی با مبلغ، کاربر یا درگاه دیگر دارد |
+| `UNKNOWN_GATEWAY` | 422 | درگاه ناشناخته |
+| `PAYMENT_CLOSED` | 422 | مهلت پرداخت تمام شده |
+| `PAYMENT_GATEWAY_UNAVAILABLE` | 503 | بانک جلسه را باز نکرد یا به بازپرداخت جواب نداد؛ با همان کلید دوباره تلاش کنید |
+| `INVALID_CALLBACK_SIGNATURE` / `CALLBACK_IP_NOT_ALLOWED` | 403 | callback جعلی یا از مبدأ غیرمجاز (در `gateway_callbacks` ذخیره می‌شود) |
+| `PAYMENT_NOT_REFUNDABLE` | 422 | فقط پرداخت تأییدشده قابل بازپرداخت است |
+| `REFUND_EXCEEDS_PAYMENT` | 422 | مبلغ بازپرداخت از باقی‌مانده پرداخت بیشتر است |
 
 ## identity — توکن سرویس (M1.4)
 

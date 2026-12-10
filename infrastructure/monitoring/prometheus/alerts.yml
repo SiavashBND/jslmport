@@ -22,3 +22,23 @@ groups:
         annotations:
           summary: "{{ $labels.service }} outbox has more than 1000 unpublished events"
       # Provider / stuck-order alerts are added with their metrics in Phase 1.
+  - name: payments
+    rules:
+      # Share of closed payments that succeeded (CLAUDE.md §7 payment_success_ratio).
+      - record: payment_success_ratio
+        expr: |
+          sum by (gateway) (rate(payments_total{result="succeeded"}[15m]))
+            / sum by (gateway) (rate(payments_total[15m]))
+      - alert: PaymentCallbacksWithBadSignature
+        expr: sum by (gateway) (increase(payment_callbacks_total{result=~"bad_signature|ip_forbidden"}[10m])) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.gateway }}: more than 5 rejected payment callbacks in 10 minutes"
+      - alert: PaymentGatewayErrors
+        expr: |
+          sum by (gateway) (rate(payment_gateway_request_duration_seconds_count{outcome="error"}[10m]))
+            / sum by (gateway) (rate(payment_gateway_request_duration_seconds_count[10m])) > 0.2
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.gateway }}: more than 20% of gateway calls fail"

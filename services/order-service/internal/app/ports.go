@@ -57,6 +57,28 @@ type Catalog interface {
 	DetectOperator(ctx context.Context, msisdn string) (string, error)
 }
 
+// PaymentRequest asks payment-service to open the payment of an order.
+type PaymentRequest struct {
+	OrderID   uuid.UUID
+	UserID    uuid.UUID
+	Amount    money.Money
+	Gateway   string // empty: payment-service's default
+	ReturnURL string
+}
+
+// PaymentIntent is what order-service needs from payment-service's answer.
+type PaymentIntent struct {
+	ID          uuid.UUID `json:"id"`
+	Status      string    `json:"status"`
+	RedirectURL *string   `json:"redirect_url"`
+}
+
+// Payments is payment-service's internal API. It is idempotent per order:
+// asking again returns the same intent.
+type Payments interface {
+	CreateIntent(ctx context.Context, req PaymentRequest) (*PaymentIntent, error)
+}
+
 // Event is an outbox entry written in the same transaction as the change.
 type Event struct {
 	RoutingKey string

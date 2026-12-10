@@ -72,6 +72,8 @@ type Change struct {
 	Actor   Actor
 	ActorID string
 	Reason  string
+	// PaymentID links the payment intent (Created → AwaitingPayment).
+	PaymentID *uuid.UUID
 }
 
 // Apply moves the order to c.To if the state machine allows it and returns
@@ -82,6 +84,10 @@ func (o *Order) Apply(c Change, now time.Time) (StatusChange, error) {
 	}
 	from := o.Status
 	o.Status, o.UpdatedAt = c.To, now
+	if c.PaymentID != nil {
+		id := *c.PaymentID
+		o.PaymentID = &id
+	}
 	h := StatusChange{OrderID: o.ID, From: &from, To: c.To, Actor: c.Actor, CreatedAt: now}
 	if c.Reason != "" {
 		r := c.Reason

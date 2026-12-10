@@ -196,6 +196,55 @@ func stubCatalog() http.Handler {
 	})
 }
 
+// stubPayments mimics payment-service's intent API: idempotent per order.
+type stubPayments struct {
+	mu      sync.Mutex
+	intents map[string]map[string]any // order_id -> intent
+	tokens  *stubIdentity
+	calls   atomic.Int32
+	down    atomic.Bool
+	closed  atomic.Bool // answer with a closed (failed) intent
+	last    struct {
+		body        map[string]any
+		correlation string
+		key         string
+	}
+}
+
+func (p *stubPayments) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p.calls.Add(1)
+	if p.down.Load() {
+		writeErr(w, 503, "PAYMENT_GATEWAY_UNAVAILABLE")
+		return
+	}
+	if !p.tokens.valid(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
+		writeErr(w, 401, "UNAUTHORIZED")
+		return
+	}
+	if r.Method != http.MethodPost || r.URL.Path != "/internal/v1/payments/intents" || r.Header.Get("Idempotency-Key") == "" {
+		writeErr(w, 400, "VALIDATION_FAILED")
+		return
+	}
+	var in map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.last.body, p.last.correlation, p.last.key = in, r.Header.Get("X-Correlation-ID"), r.Header.Get("Idempotency-Key")
+	oid, _ := in["order_id"].(string)
+	it, ok := p.intents[oid]
+	if !ok {
+		id := uuid.NewString()
+		it = map[string]any{"id": id, "order_id": oid, "status": "redirected", "redirect_url": "https://gw.test/pay/" + id}
+		p.intents[oid] = it
+	}
+	if p.closed.Load() {
+		it["status"], it["redirect_url"] = "failed", nil
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(map[bool]int{true: 200, false: 201}[ok])
+	_ = json.NewEncoder(w).Encode(it)
+}
+
 // ---- environment ----------------------------------------------------------------
 
 type env struct {
@@ -205,6 +254,7 @@ type env struct {
 	key      *rsa.PrivateKey
 	clock    *atomic.Int64
 	pricing  *stubPricing
+	payments *stubPayments
 	identity *stubIdentity
 	svc      *app.Service
 	contract *contracttest.Contract
@@ -236,17 +286,23 @@ func setup(t *testing.T) *env {
 	t.Cleanup(identSrv.Close)
 	t.Cleanup(prSrv.Close)
 	t.Cleanup(catSrv.Close)
+	pay := &stubPayments{intents: map[string]map[string]any{}, tokens: ident}
+	paySrv := httptest.NewServer(pay)
+	t.Cleanup(paySrv.Close)
 
 	hc := httpclient.New(httpclient.Options{Timeout: 2 * time.Second, Retry: retry.Policy{MaxRetries: 0, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}})
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	tokens := &auth.ClientCredentials{
+		URL: identSrv.URL + "/internal/v1/auth/token", ClientID: "order-service", ClientSecret: clientSecret, HTTP: hc}
 	svc := &app.Service{
-		Repo: postgres.New(pool),
-		Pricing: &clients.Pricing{BaseURL: prSrv.URL, HTTP: hc, Tokens: &auth.ClientCredentials{
-			URL: identSrv.URL + "/internal/v1/auth/token", ClientID: "order-service", ClientSecret: clientSecret, HTTP: hc}},
-		Catalog: &clients.Catalog{BaseURL: catSrv.URL, HTTP: hc},
-		Log:     log,
-		Now:     now,
+		Repo:             postgres.New(pool),
+		Pricing:          &clients.Pricing{BaseURL: prSrv.URL, HTTP: hc, Tokens: tokens},
+		Catalog:          &clients.Catalog{BaseURL: catSrv.URL, HTTP: hc},
+		Payments:         &clients.Payments{BaseURL: paySrv.URL, HTTP: hc, Tokens: tokens},
+		PaymentReturnURL: "https://app.test/payment-result?src=app",
+		Log:              log,
+		Now:              now,
 	}
 	h := &httpadapter.Handler{
 		Svc:         svc,
@@ -257,7 +313,7 @@ func setup(t *testing.T) *env {
 	h.Routes(router)
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, pool: pool, key: key, clock: clock, pricing: pr, identity: ident, svc: svc,
+	return &env{t: t, srv: srv, pool: pool, key: key, clock: clock, pricing: pr, payments: pay, identity: ident, svc: svc,
 		contract: contracttest.Load(t, "order-service.yaml")}
 }
 
@@ -700,5 +756,105 @@ func TestPaginationAndConcurrency(t *testing.T) {
 	_ = e.pool.QueryRow(context.Background(), `SELECT count(*) FROM order_status_history WHERE order_id = $1`, id).Scan(&hist)
 	if ok.Load() != 1 || hist != 2 {
 		t.Fatalf("parallel cancel: %d succeeded, %d history rows", ok.Load(), hist)
+	}
+}
+
+func TestPayOrder(t *testing.T) {
+	e := setup(t)
+	user, other := uuid.New(), uuid.New()
+	userTok, otherTok := e.token(user.String(), auth.TypeAccess), e.token(other.String(), auth.TypeAccess)
+	newOrder := func(k string) string {
+		r := e.order(userTok, e.pricing.add(user, 10*time.Minute).String(), roshanNumber, k, correlation("corr-"+k))
+		if r.code != 201 {
+			t.Fatalf("create %s: %d %v", k, r.code, r.body)
+		}
+		return r.body["id"].(string)
+	}
+	id := newOrder("pay-1")
+	pay := func(tok, oid, k string, body any) resp {
+		return e.call("POST", "/api/v1/orders/"+oid+"/pay", tok, body, key(k))
+	}
+
+	if r := e.call("POST", "/api/v1/orders/"+id+"/pay", userTok, nil); r.code != 400 {
+		t.Fatalf("missing Idempotency-Key: %d", r.code)
+	}
+	if r := pay(otherTok, id, "p-other", nil); r.code != 404 {
+		t.Fatalf("someone else's order: %d", r.code)
+	}
+
+	// Payment service down: the order stays Created and nothing is linked.
+	e.payments.down.Store(true)
+	if r := pay(userTok, id, "p-down", nil); r.code != 503 || r.errCode() != "PAYMENT_UNAVAILABLE" {
+		t.Fatalf("payment down: %d %v", r.code, r.body)
+	}
+	e.payments.down.Store(false)
+	if r := e.call("GET", "/api/v1/orders/"+id, userTok, nil); r.body["status"] != "Created" || r.body["payment_id"] != nil {
+		t.Fatalf("after failed pay: %v", r.body)
+	}
+
+	r := pay(userTok, id, "p-1", map[string]any{"gateway": "mock"})
+	if r.code != 200 || r.body["redirect_url"] == nil {
+		t.Fatalf("pay: %d %v", r.code, r.body)
+	}
+	pid := r.body["payment_id"].(string)
+	last := e.payments.last
+	if last.correlation != "corr-pay-1" || last.key != "pay-"+id+"-mock" || last.body["gateway"] != "mock" {
+		t.Fatalf("payment request: %+v", last)
+	}
+	if last.body["user_id"] != user.String() || last.body["order_id"] != id {
+		t.Fatalf("payment request ids: %v", last.body)
+	}
+	if amt := last.body["amount"].(map[string]any); amt["amount"] != float64(1521000) || amt["currency"] != "IRR" {
+		t.Fatalf("amount must be the order's snapshot: %v", amt)
+	}
+	if ru := last.body["return_url"].(string); ru != "https://app.test/payment-result?order_id="+id+"&src=app" {
+		t.Fatalf("return_url: %s", ru)
+	}
+	o := e.call("GET", "/api/v1/orders/"+id, userTok, nil)
+	if o.body["status"] != "AwaitingPayment" || o.body["payment_id"] != pid {
+		t.Fatalf("order after pay: %v", o.body)
+	}
+	tl := e.call("GET", "/api/v1/orders/"+id+"/timeline", userTok, nil)
+	entries := tl.body["entries"].([]any)
+	lastEntry := entries[len(entries)-1].(map[string]any)
+	if len(entries) != 2 || lastEntry["to_status"] != "AwaitingPayment" || lastEntry["actor"] != "system" || lastEntry["reason"] != "payment started" {
+		t.Fatalf("timeline: %v", entries)
+	}
+
+	// Paying again (new key, same gateway): same payment, no new history.
+	again := pay(userTok, id, "p-2", map[string]any{"gateway": "mock"})
+	if again.code != 200 || again.body["payment_id"] != pid {
+		t.Fatalf("pay again: %d %v", again.code, again.body)
+	}
+	if n := len(e.call("GET", "/api/v1/orders/"+id+"/timeline", userTok, nil).body["entries"].([]any)); n != 2 {
+		t.Fatalf("history grew on repeated pay: %d", n)
+	}
+	// Same key, same request: replayed by the idempotency layer.
+	if rp := pay(userTok, id, "p-1", map[string]any{"gateway": "mock"}); rp.code != 200 || rp.hdr.Get("Idempotency-Replayed") != "true" {
+		t.Fatalf("replay: %d %v", rp.code, rp.hdr)
+	}
+
+	// The payment closed meanwhile (failed/expired): nothing left to pay.
+	e.payments.closed.Store(true)
+	if r := pay(userTok, id, "p-3", nil); r.code != 422 || r.errCode() != "PAYMENT_CLOSED" {
+		t.Fatalf("closed payment: %d %v", r.code, r.body)
+	}
+	e.payments.closed.Store(false)
+
+	// A cancelled order cannot be paid, and payment-service is not called.
+	id2 := newOrder("pay-2")
+	if c := e.call("POST", "/api/v1/orders/"+id2+"/cancel", userTok, nil); c.code != 200 {
+		t.Fatalf("cancel: %d", c.code)
+	}
+	before := e.payments.calls.Load()
+	if r := pay(userTok, id2, "p-4", nil); r.code != 409 || r.errCode() != "INVALID_TRANSITION" {
+		t.Fatalf("pay cancelled: %d %v", r.code, r.body)
+	}
+	if e.payments.calls.Load() != before {
+		t.Fatal("payment-service called for a cancelled order")
+	}
+	// An AwaitingPayment order can still be cancelled by its user.
+	if c := e.call("POST", "/api/v1/orders/"+id+"/cancel", userTok, nil); c.code != 200 || c.body["status"] != "Cancelled" {
+		t.Fatalf("cancel awaiting payment: %d %v", c.code, c.body)
 	}
 }

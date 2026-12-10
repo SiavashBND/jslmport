@@ -1,0 +1,189 @@
+// Package domain holds payment intents and their status rules. It has no
+// database, HTTP or gateway dependencies.
+package domain
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/siavashbnd/jslmport/shared/go/money"
+)
+
+type Status string
+
+const (
+	// Created: stored, the gateway session is not open yet (or opening failed
+	// and will be retried by the next create call).
+	StatusCreated Status = "created"
+	// Redirected: the gateway session is open and the user was sent to it.
+	StatusRedirected        Status = "redirected"
+	StatusSucceeded         Status = "succeeded"
+	StatusFailed            Status = "failed"
+	StatusExpired           Status = "expired"
+	StatusPartiallyRefunded Status = "partially_refunded"
+	StatusRefunded          Status = "refunded"
+)
+
+// FailureReason values match the PaymentFailed event contract.
+type FailureReason string
+
+const (
+	ReasonCancelledByUser FailureReason = "cancelled_by_user"
+	ReasonDeclined        FailureReason = "declined"
+	ReasonVerifyFailed    FailureReason = "verify_failed"
+	ReasonExpired         FailureReason = "expired"
+	ReasonGatewayError    FailureReason = "gateway_error"
+)
+
+// DefaultTTL is how long the user has to finish paying. It is shorter than
+// order-service's 30-minute unpaid timeout, so a payment can never succeed
+// after its order was cancelled for being unpaid.
+const DefaultTTL = 20 * time.Minute
+
+var transitions = map[Status][]Status{
+	StatusCreated:           {StatusRedirected, StatusExpired},
+	StatusRedirected:        {StatusSucceeded, StatusFailed, StatusExpired},
+	StatusSucceeded:         {StatusPartiallyRefunded, StatusRefunded},
+	StatusPartiallyRefunded: {StatusPartiallyRefunded, StatusRefunded},
+}
+
+// ErrInvalidTransition is wrapped by every refused status change.
+var ErrInvalidTransition = errors.New("invalid payment status transition")
+
+func CanTransition(from, to Status) bool {
+	for _, s := range transitions[from] {
+		if s == to {
+			return true
+		}
+	}
+	return false
+}
+
+// IsOpen reports whether the payment's outcome is still unknown.
+func (s Status) IsOpen() bool { return s == StatusCreated || s == StatusRedirected }
+
+// IsPaid reports whether money was captured (refunds included).
+func (s Status) IsPaid() bool {
+	return s == StatusSucceeded || s == StatusPartiallyRefunded || s == StatusRefunded
+}
+
+type Intent struct {
+	ID               uuid.UUID
+	OrderID          uuid.UUID
+	UserID           uuid.UUID
+	Amount           money.Money
+	RefundedAmount   int64
+	Gateway          string
+	Status           Status
+	Authority        *string
+	RedirectURL      *string
+	ReturnURL        string
+	GatewayReference *string
+	FailureReason    *FailureReason
+	GatewayMessage   *string
+	CorrelationID    string
+	Version          int
+	ExpiresAt        time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	VerifiedAt       *time.Time
+}
+
+func (in *Intent) move(to Status, now time.Time) error {
+	if !CanTransition(in.Status, to) {
+		return fmt.Errorf("%w: %s -> %s", ErrInvalidTransition, in.Status, to)
+	}
+	in.Status, in.UpdatedAt = to, now
+	return nil
+}
+
+// Redirect records the gateway session the user is sent to.
+func (in *Intent) Redirect(authority, redirectURL string, now time.Time) error {
+	if authority == "" || redirectURL == "" {
+		return errors.New("gateway returned no authority or redirect url")
+	}
+	if err := in.move(StatusRedirected, now); err != nil {
+		return err
+	}
+	in.Authority, in.RedirectURL = &authority, &redirectURL
+	return nil
+}
+
+// Succeed records a server-side verified payment.
+func (in *Intent) Succeed(reference string, now time.Time) error {
+	if reference == "" {
+		return errors.New("verified payment has no gateway reference")
+	}
+	if err := in.move(StatusSucceeded, now); err != nil {
+		return err
+	}
+	in.GatewayReference, in.VerifiedAt = &reference, &now
+	return nil
+}
+
+// Fail closes the payment unpaid. ReasonExpired moves it to expired.
+func (in *Intent) Fail(reason FailureReason, message string, now time.Time) error {
+	to := StatusFailed
+	if reason == ReasonExpired {
+		to = StatusExpired
+	}
+	if err := in.move(to, now); err != nil {
+		return err
+	}
+	in.FailureReason = &reason
+	if message != "" {
+		in.GatewayMessage = &message
+	}
+	return nil
+}
+
+// Refundable is what is left to refund, in minor units.
+func (in *Intent) Refundable() int64 {
+	if !in.Status.IsPaid() {
+		return 0
+	}
+	return in.Amount.Amount - in.RefundedAmount
+}
+
+// ApplyRefund adds a completed refund.
+func (in *Intent) ApplyRefund(amount int64, now time.Time) error {
+	if amount <= 0 || amount > in.Refundable() {
+		return fmt.Errorf("refund of %d exceeds the refundable %d", amount, in.Refundable())
+	}
+	to := StatusPartiallyRefunded
+	if in.RefundedAmount+amount == in.Amount.Amount {
+		to = StatusRefunded
+	}
+	if err := in.move(to, now); err != nil {
+		return err
+	}
+	in.RefundedAmount += amount
+	return nil
+}
+
+// Expired reports whether the user's time to pay is over.
+func (in *Intent) Expired(now time.Time) bool { return !now.Before(in.ExpiresAt) }
+
+type RefundStatus string
+
+const (
+	RefundPending   RefundStatus = "pending"
+	RefundCompleted RefundStatus = "completed"
+	RefundFailed    RefundStatus = "failed"
+)
+
+type Refund struct {
+	ID               uuid.UUID
+	PaymentID        uuid.UUID
+	RefundRef        string
+	Amount           money.Money
+	Reason           string
+	Status           RefundStatus
+	GatewayReference *string
+	FailureReason    *string
+	CreatedAt        time.Time
+	CompletedAt      *time.Time
+}

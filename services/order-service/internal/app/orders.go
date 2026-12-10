@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,6 +31,8 @@ const (
 	CodeConcurrentModification = "CONCURRENT_MODIFICATION"
 	CodePricingUnavailable     = "PRICING_UNAVAILABLE"
 	CodeCatalogUnavailable     = "CATALOG_UNAVAILABLE"
+	CodePaymentUnavailable     = "PAYMENT_UNAVAILABLE"
+	CodePaymentClosed          = "PAYMENT_CLOSED"
 )
 
 var (
@@ -42,11 +45,15 @@ var (
 )
 
 type Service struct {
-	Repo    Repository
-	Pricing Pricing
-	Catalog Catalog
-	Log     *slog.Logger
-	Now     func() time.Time
+	Repo     Repository
+	Pricing  Pricing
+	Catalog  Catalog
+	Payments Payments
+	// PaymentReturnURL is the app page the user lands on after the gateway;
+	// order_id is added to it. Display only: it never decides the payment.
+	PaymentReturnURL string
+	Log              *slog.Logger
+	Now              func() time.Time
 	// StuckAfter: Processing longer than this counts as stuck (default 10m).
 	StuckAfter time.Duration
 }
@@ -259,6 +266,64 @@ func (s *Service) Timeline(ctx context.Context, id uuid.UUID, owner *uuid.UUID) 
 		return Timeline{}, err
 	}
 	return Timeline{Order: o, Entries: h}, nil
+}
+
+// ---- pay --------------------------------------------------------------------------
+
+type PayResult struct {
+	PaymentID   uuid.UUID
+	RedirectURL string
+}
+
+// Pay opens the order's payment in payment-service and moves the order to
+// AwaitingPayment. It is idempotent: paying again returns the same open
+// payment. Whether the payment succeeded is decided later, only by
+// payment-service's server-side verification.
+func (s *Service) Pay(ctx context.Context, id, owner uuid.UUID, gateway string) (PayResult, error) {
+	o, err := s.Get(ctx, id, &owner)
+	if err != nil {
+		return PayResult{}, err
+	}
+	if o.Status != domain.StatusCreated && o.Status != domain.StatusAwaitingPayment {
+		return PayResult{}, apperr.InvalidTransition(string(o.Status), string(domain.StatusAwaitingPayment)).
+			WithDetails(map[string]any{"from": o.Status, "to": domain.StatusAwaitingPayment})
+	}
+	ctx = reqctx.WithCorrelationID(reqctx.WithOrderID(ctx, o.ID.String()), o.CorrelationID)
+	pi, err := s.Payments.CreateIntent(ctx, PaymentRequest{
+		OrderID: o.ID, UserID: o.UserID, Amount: o.PayAmount, Gateway: gateway, ReturnURL: s.returnURL(o.ID),
+	})
+	if err != nil {
+		return PayResult{}, s.peerError(err, CodePaymentUnavailable, "payment")
+	}
+	if pi.RedirectURL == nil {
+		// Paid, failed or expired already: nothing left to pay.
+		return PayResult{}, apperr.BusinessRule(CodePaymentClosed, "this order's payment is already closed").
+			WithDetails(map[string]any{"payment_id": pi.ID, "payment_status": pi.Status})
+	}
+	if o.Status == domain.StatusCreated {
+		_, err := s.transition(ctx, id, &owner, domain.Change{
+			To: domain.StatusAwaitingPayment, Actor: domain.ActorSystem, Reason: "payment started", PaymentID: &pi.ID,
+		}, nil)
+		if err != nil {
+			// A concurrent pay call may have linked the same intent first.
+			cur, gerr := s.Get(ctx, id, &owner)
+			if gerr != nil || cur.Status != domain.StatusAwaitingPayment || cur.PaymentID == nil || *cur.PaymentID != pi.ID {
+				return PayResult{}, err
+			}
+		}
+	}
+	return PayResult{PaymentID: pi.ID, RedirectURL: *pi.RedirectURL}, nil
+}
+
+func (s *Service) returnURL(orderID uuid.UUID) string {
+	u, err := url.Parse(s.PaymentReturnURL)
+	if err != nil || s.PaymentReturnURL == "" {
+		u, _ = url.Parse("http://localhost:8080/demo/")
+	}
+	q := u.Query()
+	q.Set("order_id", orderID.String())
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // ---- status changes -----------------------------------------------------------

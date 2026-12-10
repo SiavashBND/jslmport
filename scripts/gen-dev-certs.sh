@@ -28,7 +28,7 @@ fi
 # identity-service receives a registry holding only SHA-256 hashes.
 # Add a line here when a new service needs to call another one.
 clients=(
-  "order-service pricing:consume,pricing:read"
+  "order-service pricing:consume,pricing:read,payments:write"
 )
 mkdir -p "$secrets"
 registry="{\"clients\":["

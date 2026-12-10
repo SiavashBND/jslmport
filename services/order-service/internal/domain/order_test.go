@@ -27,9 +27,22 @@ func TestApplyRecordsHistory(t *testing.T) {
 	if o.Status != StatusCancelled {
 		t.Fatal("refused change must not alter the order")
 	}
-	h, _ = (&Order{Status: StatusCreated}).Apply(Change{To: StatusAwaitingPayment, Actor: ActorSystem}, now)
+	pay := &Order{Status: StatusCreated}
+	h, _ = pay.Apply(Change{To: StatusAwaitingPayment, Actor: ActorSystem}, now)
 	if h.Reason != nil || h.ActorID != nil {
 		t.Fatal("empty reason and actor id must be stored as null")
+	}
+	if pay.PaymentID != nil {
+		t.Fatal("payment id set without one in the change")
+	}
+	pid := uuid.New()
+	linked := &Order{Status: StatusCreated}
+	if _, err := linked.Apply(Change{To: StatusAwaitingPayment, Actor: ActorSystem, PaymentID: &pid}, now); err != nil {
+		t.Fatal(err)
+	}
+	pid = uuid.Nil // the order keeps its own copy
+	if linked.PaymentID == nil || *linked.PaymentID == uuid.Nil {
+		t.Fatalf("payment id not linked: %v", linked.PaymentID)
 	}
 }
 
