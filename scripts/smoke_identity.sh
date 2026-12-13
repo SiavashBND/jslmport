@@ -5,6 +5,7 @@
 #   + UserRegistered published to RabbitMQ through the outbox.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+COMPOSE="docker compose --env-file .env -f infrastructure/docker/docker-compose.yml"
 GW=${GW:-http://localhost:8080}
 IDENTITY=${IDENTITY:-http://localhost:8101}   # dev-only mock SMS inbox (internal API)
 MQ=${MQ:-http://localhost:15672}

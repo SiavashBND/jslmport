@@ -90,6 +90,34 @@ pricing داده محصول را از API عمومی catalog می‌خواند (
 | `outbox`, `processed_events`, `idempotency_keys` | الگوهای مشترک |
 | schema `mockgw` (`sessions`, `refunds`) | فقط برای درگاه آزمایشی (dev و دمو). جدا از داده پرداخت است و در prod استفاده نمی‌شود |
 
+Migration `0002_review_and_guards` ([ADR-0011](../architecture/adr-0011-fraud-controls.md)):
+- وضعیت `needs_review` و ستون‌های `review_reason` (`amount_mismatch` / `amount_not_confirmed` / `reference_reused`) و `paid_amount`
+- UNIQUE روی (`gateway`, `gateway_reference`): هر رسید بانک فقط یک بار پذیرفته می‌شود
+
+## orders — ضدتقلب و ثبت (migration `0002_risk_and_audit`)
+
+| جدول | توضیح |
+|---|---|
+| `blocklist` | فقط افزودنی (`kind`: user / msisdn، `action`: block / unblock). آخرین ردیف هر هدف حکم است |
+| `risk_events` | هر سفارش ردشده یا تعارض پرداخت، با قاعده و جزئیات |
+| `admin_audit` | ثبت هر اکشن مدیر: چه کسی، IP، از کدام سرویس، چه چیزی، قبل/بعد، دلیل. trigger مانع UPDATE، DELETE و TRUNCATE است. زنجیره هش `prev_hash` ← `hash` (SHA-256). شناسه‌ها پشت سر هم‌اند و زیر advisory lock نوشته می‌شوند |
+| `refund_approvals` | درخواست و تصمیم بازپرداخت دو نفره. CHECK: `decided_by <> requested_by`. برای هر سفارش فقط یک درخواست باز |
+
+ایندکس (`recipient_msisdn`, `created_at`) برای سقف‌های شماره مقصد اضافه شده است.
+
+## provider (M1.6)
+
+| جدول | توضیح |
+|---|---|
+| `supplier_orders` | یک ردیف برای هر سفارش (`order_id` UNIQUE). `request_hash` (محصول، شماره، مبلغ) جلوی ارسال دوباره با جزئیات دیگر را می‌گیرد. `status`: accepted / processing / unknown / needs_review / succeeded / failed. `version` |
+| `provider_requests` | هر درخواست به تأمین‌کننده: `request_ref` یکتا (`TP-<order>-<attempt>`)، `status` (pending → sent → processing / unknown → succeeded / failed / needs_review)، `not_sent`، `normalized_error` (CHECK روی کدهای استاندارد)، `delivered_amount`، `raw_response_redacted` (شماره mask‌شده)، `requested_by` (system یا admin:…)، `polls`، `not_found_count`، `next_poll_at`، `escalated_at`، `version`. **unique index جزئی: حداکثر یک درخواست غیر-failed برای هر سفارش** |
+| `provider_health` | آخرین health check هر تأمین‌کننده |
+| `provider_callbacks` | فقط افزودنی: هر callback با `signature_valid` و `remote_ip`؛ جعلی‌ها هم ذخیره می‌شوند |
+| `reconciliation_runs` | اجرای شبانه (`schedule`، یکی برای هر روز با unique index) و دستی (`manual`) |
+| `reconciliation_mismatches` | فقط افزودنی (trigger): اختلاف ما با تأمین‌کننده، با نوع (`status_differs`، `amount_differs`، `unresolved`، `needs_review`، `unexpected_topup`، `missing_at_supplier`) |
+| `outbox`, `processed_events`, `idempotency_keys` | الگوهای مشترک |
+| schema `mockprov` (`orders`) | دفاتر خود تأمین‌کننده آزمایشی (dev و دمو). در prod استفاده نمی‌شود |
+
 ## قواعد
 
 - پول: `BIGINT` + ستون ارز؛ نرخ: `numeric(20,8)` ([ADR-0004](../architecture/adr-0004-money-model.md)).

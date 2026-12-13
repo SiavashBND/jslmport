@@ -68,6 +68,7 @@ smoke: ## Smoke tests against the running stack (Phase 0 acceptance + identity)
 	@scripts/smoke_pricing.sh
 	@scripts/smoke_orders.sh
 	@scripts/smoke_payments.sh
+	@scripts/smoke_providers.sh
 
 db-isolation: ## Verify no service user can connect to another service's database
 	@scripts/check_db_isolation.sh

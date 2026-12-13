@@ -1,0 +1,11 @@
+DROP SCHEMA IF EXISTS mockprov CASCADE;
+DROP TABLE IF EXISTS idempotency_keys;
+DROP TABLE IF EXISTS processed_events;
+DROP TABLE IF EXISTS outbox;
+DROP TABLE IF EXISTS reconciliation_mismatches;
+DROP FUNCTION IF EXISTS forbid_change();
+DROP TABLE IF EXISTS reconciliation_runs;
+DROP TABLE IF EXISTS provider_callbacks;
+DROP TABLE IF EXISTS provider_health;
+DROP TABLE IF EXISTS provider_requests;
+DROP TABLE IF EXISTS supplier_orders;

@@ -252,6 +252,31 @@ services:
       postgres: { condition: service_healthy }
       rabbitmq-init: { condition: service_completed_successfully }
 
+  provider-engine:
+    <<: *go-service
+    build:
+      context: ../..
+      dockerfile: services/provider-engine/Dockerfile
+    image: platform/provider-engine:dev
+    environment:
+      <<: *go-env
+      HTTP_ADDR: ":8106"
+      DATABASE_URL: postgres://provider_svc:${PROVIDER_DB_PASSWORD}@postgres:5432/provider?sslmode=disable
+      MIGRATE_ON_START: "true"
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWKS_URL: http://identity-service:8101/.well-known/jwks.json
+      CATALOG_URL: http://catalog-service:8102
+      IDENTITY_URL: http://identity-service:8101
+      SERVICE_CLIENT_ID: provider-engine
+      SERVICE_CLIENT_SECRET_FILE: /run/secrets/provider_engine_client_secret
+      MOCK_PROVIDER_ENABLED: "true"
+      MOCK_PROVIDER_SECRET: ${MOCK_PROVIDER_SECRET:?}
+    secrets: [provider_engine_client_secret]
+    ports: ["127.0.0.1:8106:8106"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq-init: { condition: service_completed_successfully }
+
   # ------------------------------------------------------------ observability
   tempo:
     image: grafana/tempo:2.6.1
@@ -331,6 +356,8 @@ secrets:
     file: ../secrets/service-clients.json
   order_service_client_secret:
     file: ../secrets/svc-order-service.secret
+  provider_engine_client_secret:
+    file: ../secrets/svc-provider-engine.secret
 
 networks:
   public:

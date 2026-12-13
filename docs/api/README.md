@@ -66,6 +66,10 @@ curl -X POST localhost:8080/api/v1/auth/otp/verify \
 | `COUNTRY_NOT_SUPPORTED` | 422 | شماره خارج از ایران/افغانستان |
 | `RATE_LIMITED` | 429 | با هدر `Retry-After` و `details.retry_after` |
 | `USER_BLOCKED` | 403 | کاربر مسدود است |
+| `LOGIN_TEMPORARILY_LOCKED` | 429 | ۱۰ کد اشتباه در یک ساعت: شماره و دستگاه ۳۰ دقیقه قفل‌اند، حتی با کد درست ([ADR-0011](../architecture/adr-0011-fraud-controls.md)) |
+| `REGISTRATION_LIMITED` | 429 | سقف ساخت حساب تازه برای این IP یا دستگاه در روز پر شده |
+
+اپ باید در `otp/request` و `otp/verify` شناسه پایدار دستگاه (`device_id`) را بفرستد. سقف درخواست کد و قفل ورود برای هر دستگاه هم جدا حساب می‌شود.
 | `INVALID_REFRESH_TOKEN` / `REFRESH_TOKEN_REUSED` | 401 | توکن نامعتبر / استفاده مجدد (session باطل شد) |
 
 ## catalog-service (M1.2)
@@ -137,6 +141,18 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
 | `PAYMENT_NOT_FOUND` | 422 | بازپرداخت سفارشی که پرداخت ندارد |
 | `PRICING_UNAVAILABLE` / `CATALOG_UNAVAILABLE` / `PAYMENT_UNAVAILABLE` | 503 | سرویس مقابل در دسترس نیست؛ کلید آزاد می‌شود و می‌توان دوباره تلاش کرد |
 | `PAYMENT_CLOSED` | 422 | پرداخت این سفارش قبلاً بسته شده (موفق، ناموفق یا منقضی) |
+| `DAILY_LIMIT_REACHED` | 422 | سقف ۲۴ ساعته کاربر (تعداد یا مبلغ) یا شماره مقصد پر شده (`details.limit`) |
+| `ORDER_RATE_LIMITED` | 429 | سفارش‌های پشت‌سرهم (۳ در ۵ دقیقه) |
+| `ORDER_REFUSED` | 403 | عمداً مبهم: فهرست مسدودی یا چند حساب برای یک مقصد (جزئیات فقط در `risk_events`) |
+
+**ضدتقلب و اکشن‌های مدیر** ([ADR-0011](../architecture/adr-0011-fraud-controls.md)). همه این مسیرها داخلی‌اند و scope `admin` می‌خواهند. IP مدیر در هدر `X-Admin-IP` می‌آید (پنل آن را می‌گذارد).
+- بازپرداخت دو نفره:
+  - `POST /internal/v1/orders/{id}/refund` درخواست مدیر اول است (202).
+  - `POST …/refund/approve` یا `…/refund/reject` تصمیم مدیر **دیگر** است. همان مدیر ← 409.
+- فهرست مسدودی:
+  - `GET|POST /internal/v1/risk/blocks` و `POST /internal/v1/risk/blocks/unblock` (`kind`: `user` | `msisdn`، با دلیل)
+  - `GET /internal/v1/risk/events`: رد شدن‌ها و تعارض‌های پرداخت
+- ثبت اکشن‌های مدیر: `GET /internal/v1/audit` (فقط افزودنی، زنجیره هش) و `GET /internal/v1/audit/verify` (`{ok, checked, problem?}`).
 
 ## payment-service (M1.5)
 
@@ -163,6 +179,60 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
 | `INVALID_CALLBACK_SIGNATURE` / `CALLBACK_IP_NOT_ALLOWED` | 403 | callback جعلی یا از مبدأ غیرمجاز (در `gateway_callbacks` ذخیره می‌شود) |
 | `PAYMENT_NOT_REFUNDABLE` | 422 | فقط پرداخت تأییدشده قابل بازپرداخت است |
 | `REFUND_EXCEEDS_PAYMENT` | 422 | مبلغ بازپرداخت از باقی‌مانده پرداخت بیشتر است |
+
+**نگه‌داشتن برای بررسی** ([ADR-0011](../architecture/adr-0011-fraud-controls.md)): در این حالت‌ها پرداخت `needs_review` می‌شود و `review_reason` و `paid_amount` می‌گیرد:
+- بانک «پرداخت شد» بگوید ولی مبلغ نگوید (`amount_not_confirmed`)
+- مبلغ با مبلغ قفل‌شده فرق کند (`amount_mismatch`)
+- شماره پیگیری بانک قبلاً برای پرداخت دیگری استفاده شده باشد (`reference_reused`)
+
+در این حالت نه رویداد موفق منتشر می‌شود و نه ناموفق. کاربر به اپ با `payment_status=review` برمی‌گردد.
+
+## provider-engine (M1.6)
+
+قرارداد: [`provider-engine.yaml`](../../contracts/openapi/provider-engine.yaml). تصمیم‌ها: [ADR-0012](../architecture/adr-0012-provider-engine.md).
+
+- **داخلی:**
+  - `POST /internal/v1/providers/orders`:
+    - scope `providers:write` و `Idempotency-Key`. برای هر سفارش فقط یک بار پذیرفته می‌شود (202). تکرار با همان جزئیات ← 200 همان، با جزئیات دیگر ← 409.
+    - مبلغ و اپراتور با catalog مقایسه می‌شوند.
+    - ارسال به تأمین‌کننده را dispatcher انجام می‌دهد و نتیجه با رویدادهای `SupplierOrderSucceeded` و `SupplierOrderFailed` اعلام می‌شود.
+  - `GET /internal/v1/providers/orders/{id}`: سفارش با همه تلاش‌ها. شماره مقصد برگردانده نمی‌شود.
+  - `POST …/orders/{id}/retry` (`admin`، با `admin_id` و `reason`): فقط بعد از شکست قطعی همه تلاش‌ها. تأمین‌کننده‌ای را ترجیح می‌دهد که امتحان نشده است.
+  - `POST …/orders/{id}/recheck` (`admin`): استعلام فوری وضعیت. هرگز ارسال یا بازپرداخت نمی‌کند.
+  - `GET /internal/v1/providers/health`، `GET /internal/v1/providers/{provider}/products`
+  - تطبیق:
+    - `GET /internal/v1/providers/reconciliation/runs`
+    - `GET …/runs/{id}/mismatches`
+    - `POST …/reconciliation/run` (`admin`، بازه حداکثر ۳۱ روز)
+- **عمومی:** `POST /api/v1/providers/{provider}/callbacks`. امضای HMAC و IP بررسی می‌شود. callback فقط استعلام را جلو می‌اندازد.
+- **وضعیت سفارش:** `accepted` ← `processing` / `unknown` ← `succeeded` / `failed` / `needs_review`.
+  - `unknown` یعنی در حال بررسی: نه ارسال دوباره، نه retry، نه بازپرداخت.
+
+| کد خطا | HTTP | معنی |
+|---|---|---|
+| `SUPPLIER_ORDER_MISMATCH` | 409 | این سفارش قبلاً با شماره، محصول یا مبلغ دیگری ثبت شده |
+| `FACE_VALUE_MISMATCH` | 422 | مبلغ با catalog نمی‌خواند (دست‌کاری یا داده کهنه) |
+| `OPERATOR_MISMATCH` | 422 | شماره مال اپراتور محصول نیست |
+| `PRODUCT_NOT_FOUND` / `PRODUCT_UNAVAILABLE` | 422 | محصول نیست یا منتشر نشده |
+| `NO_PROVIDER_AVAILABLE` | 422 | هیچ تأمین‌کننده سالم و فعالی برای محصول نیست؛ چیزی ارسال نشد |
+| `SUPPLIER_ORDER_NOT_RETRYABLE` | 409 | تلاشی هنوز باز، نامعلوم، در بررسی یا موفق است |
+| `INVALID_CALLBACK_SIGNATURE` / `CALLBACK_IP_NOT_ALLOWED` | 403 | callback جعلی یا از مبدأ غیرمجاز (ذخیره می‌شود) |
+
+**تأمین‌کننده آزمایشی** (`mock`، `mock2`؛ هرگز در prod): چهار رقم آخر شماره سناریو را تعیین می‌کند.
+
+| آخر شماره | رفتار `mock` |
+|---|---|
+| `0001` | رد فوری `OPERATOR_UNAVAILABLE` |
+| `0002` | انجام شد، پاسخ گم شد ← بعد از استعلام: موفق |
+| `0003` | انجام نشد، پاسخ گم شد ← بعد از استعلام: ناموفق |
+| `0004` | در حال انجام، ۲۰ ثانیه بعد موفق |
+| `0005` | برای همیشه در حال انجام (ارجاع بعد از ۲۴ ساعت) |
+| `0006` | شارژ با مبلغ دیگر ← `needs_review` |
+| `0007` | هرگز نرسید ← «پیدا نشد» ← شکست پس از ۳ پاسخ و ۱۰ دقیقه |
+| `0008` | `INVALID_MSISDN` |
+| بقیه | موفق فوری |
+
+`mock2` همه را موفق انجام می‌دهد، به جز `0008`.
 
 ## identity — توکن سرویس (M1.4)
 

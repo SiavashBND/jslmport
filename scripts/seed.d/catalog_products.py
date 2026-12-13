@@ -33,11 +33,32 @@ def call(method, path, body=None, auth=True):
         return e.code, json.load(e)
 
 
+# Two simulated suppliers: "mock" first, "mock2" as the alternative an admin
+# can choose on a manual retry (provider-engine never falls back by itself).
+MAPPING = [("mock", 10), ("mock2", 20)]
+
+
+def ensure_mapping(product_id, code):
+    """Map the product to both mock suppliers; returns 1 when it changed."""
+    status, cur = call("GET", f"/internal/v1/catalog/products/{product_id}/providers")
+    if status != 200:
+        sys.exit(f"mappings {code}: {status} {cur}")
+    have = {m["provider_code"] for m in cur["items"]}
+    if all(p in have for p, _ in MAPPING):
+        return 0
+    items = [m for m in cur["items"] if m["provider_code"] not in dict(MAPPING)]
+    items += [{"provider_code": p, "provider_sku": code, "priority": prio, "active": True} for p, prio in MAPPING]
+    status, res = call("PUT", f"/internal/v1/catalog/products/{product_id}/providers", {"items": items})
+    if status != 200:
+        sys.exit(f"map {code}: {status} {res}")
+    return 1
+
+
 def main():
     _, ops = call("GET", "/api/v1/catalog/operators?country=AF", auth=False)
     _, cats = call("GET", "/api/v1/catalog/categories", auth=False)
     cat = {c["slug"]: c["id"] for c in cats["items"]}
-    created = existing = filled = 0
+    created = existing = filled = mapped = 0
     for op in ops["items"]:
         _, page = call("GET", f"/api/v1/catalog/products?operator={op['code']}&limit=100", auth=False)
         have = {p["code"]: p for p in page["items"]}
@@ -54,6 +75,7 @@ def main():
             if code in have:
                 existing += 1
                 cur = have[code]
+                mapped += ensure_mapping(cur["id"], code)
                 if not cur.get("name_ps"):
                     # Backfill the Pashto name of a sample product created before it existed.
                     upd = {k: cur[k] for k in ("code", "category_id", "operator_id", "type", "name_fa", "name_prs",
@@ -71,12 +93,10 @@ def main():
                 continue
             if status != 201:
                 sys.exit(f"create {code}: {status} {res}")
-            mapping = {"items": [{"provider_code": "mock", "provider_sku": code, "priority": 10, "active": True}]}
-            status, res = call("PUT", f"/internal/v1/catalog/products/{res['id']}/providers", mapping)
-            if status != 200:
-                sys.exit(f"map {code}: {status} {res}")
+            ensure_mapping(res["id"], code)
             created += 1
-    print(f"catalog: {created} products created, {existing} already present, {filled} given a Pashto name")
+    print(f"catalog: {created} products created, {existing} already present, {filled} given a Pashto name, "
+          f"{mapped} given the second mock supplier")
 
 
 if __name__ == "__main__":

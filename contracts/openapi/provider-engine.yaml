@@ -1,16 +1,35 @@
 openapi: 3.1.0
 info:
   title: provider-engine
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    Standard supplier contract and adapters (mock + first real Afghan top-up
-    supplier). Selects a provider by priority, health and circuit breaker;
-    8 s timeout, max 3 retries with backoff + jitter for retryable errors,
-    fallback to the next provider on definitive failure. After a timeout the
-    order is never re-sent: status is polled until definitive.
-    Raw provider errors never leave this service; normalized codes are
+    Standard supplier contract and adapters (mock suppliers now, the first
+    real Afghan top-up supplier in M1.11). order-service knows nothing about
+    suppliers; it submits a top-up here and learns the result from the
+    SupplierOrderSucceeded / SupplierOrderFailed events.
+
+    Safety rules (ADR-0012), chosen over speed:
+    - One supplier order per platform order, for life. Re-submitting the same
+      order returns it; other details are refused (409).
+    - Every request is stored, then marked "sent", before the supplier is
+      called. A request is never sent twice.
+    - A failed or unknown top-up is **never retried automatically** and never
+      falls back to another supplier on its own. Only an admin can retry, and
+      only after a definitive failure.
+    - Unknown outcome (timeout, lost answer) = "under review": the supplier is
+      asked for the status until it is final. No second top-up and no refund
+      meanwhile. "Not found" counts as a failure only after 3 answers over at
+      least 10 minutes. Unknown for 24 h is escalated to a person.
+    - A top-up the supplier reports with another amount is held for review
+      (needs_review), never reported as a success.
+    - Callbacks only trigger a status query; their claims are not trusted.
+    - Nightly reconciliation compares every request with the supplier's
+      records; differences are stored append-only and alerted on.
+
+    Raw supplier errors never leave this service; normalized codes are
     INVALID_MSISDN, OPERATOR_UNAVAILABLE, INSUFFICIENT_PROVIDER_BALANCE,
-    PRODUCT_UNAVAILABLE, TIMEOUT, DUPLICATE, UNKNOWN (+ retryable flag).
+    PRODUCT_UNAVAILABLE, TIMEOUT, DUPLICATE, UNKNOWN (+ retryable flag, which
+    only informs a person; it never triggers a retry).
 servers:
   - url: http://localhost:8080
     description: Gateway (dev)
@@ -19,13 +38,18 @@ servers:
 tags:
   - name: providers
   - name: providers-internal
+  - name: reconciliation
   - name: ops
 paths:
   /internal/v1/providers/orders:
     post:
       operationId: createSupplierOrder
       summary: Submit a top-up (order-service)
-      description: Asynchronous; the result arrives as SupplierOrderSucceeded / SupplierOrderFailed.
+      description: |
+        Asynchronous: 202 with the accepted order; the dispatcher sends it.
+        The product's face value and operator are checked against the
+        catalog. Idempotent per order_id (200 with the stored order); the
+        Idempotency-Key header is also honoured. Scope providers:write.
       tags: [providers-internal]
       security: [{ serviceAuth: [] }]
       parameters: [{ $ref: './components/common.yaml#/components/parameters/IdempotencyKey' }]
@@ -44,37 +68,94 @@ paths:
                 face_value: { $ref: './components/common.yaml#/components/schemas/Money' }
                 exclude_providers:
                   type: array
-                  description: Providers already tried (manual retry).
+                  description: Suppliers not to use for this order.
                   items: { type: string }
       responses:
+        '200':
+          description: This order was already submitted with the same details.
+          content: { application/json: { schema: { $ref: '#/components/schemas/SupplierOrder' } } }
         '202':
           description: Accepted.
           content: { application/json: { schema: { $ref: '#/components/schemas/SupplierOrder' } } }
         '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
-        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+        '422':
+          description: |
+            PRODUCT_NOT_FOUND, PRODUCT_UNAVAILABLE, FACE_VALUE_MISMATCH,
+            OPERATOR_MISMATCH or NO_PROVIDER_AVAILABLE. Nothing was sent.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
   /internal/v1/providers/orders/{id}:
     get:
       operationId: getSupplierOrder
       summary: Get a supplier order
-      description: With all attempts across providers.
+      description: With every request sent to suppliers. The recipient number is not returned.
       tags: [providers-internal]
       security: [{ serviceAuth: [] }]
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
+      parameters: [{ $ref: '#/components/parameters/SupplierOrderID' }]
       responses:
         '200':
           description: Supplier order.
           content: { application/json: { schema: { $ref: '#/components/schemas/SupplierOrder' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /internal/v1/providers/orders/{id}/retry:
+    post:
+      operationId: retrySupplierOrder
+      summary: Manual retry by an admin
+      description: |
+        Sends the top-up again, preferring a supplier that has not failed this
+        order. Refused (409 SUPPLIER_ORDER_NOT_RETRYABLE) unless every earlier
+        request failed definitively. Scope admin.
+      tags: [providers-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SupplierOrderID'
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [admin_id, reason]
+              additionalProperties: false
+              properties:
+                admin_id: { type: string, minLength: 1 }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+                exclude_providers: { type: array, items: { type: string } }
+      responses:
+        '202':
+          description: New request accepted.
+          content: { application/json: { schema: { $ref: '#/components/schemas/SupplierOrder' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+  /internal/v1/providers/orders/{id}/recheck:
+    post:
+      operationId: recheckSupplierOrder
+      summary: Ask the supplier for the status now (admin)
+      description: Only queries; never sends or refunds anything. Scope admin.
+      tags: [providers-internal]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/SupplierOrderID' }]
+      responses:
+        '200':
+          description: Supplier order after the query.
+          content: { application/json: { schema: { $ref: '#/components/schemas/SupplierOrder' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
   /internal/v1/providers/{provider}/products:
     get:
       operationId: listProviderProducts
-      summary: Provider product list
-      description: Products/SKUs the provider currently offers.
+      summary: Supplier product list
+      description: Products/SKUs the supplier currently offers.
       tags: [providers-internal]
       security: [{ serviceAuth: [] }]
       parameters: [{ $ref: '#/components/parameters/ProviderCode' }]
@@ -97,17 +178,19 @@ paths:
                         operator_code: { type: string }
                         face_value: { $ref: './components/common.yaml#/components/schemas/Money' }
                         cost: { $ref: './components/common.yaml#/components/schemas/Money' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
   /internal/v1/providers/health:
     get:
       operationId: getProvidersHealth
-      summary: Provider health and circuit state
+      summary: Supplier health and circuit state
       description: Used by the admin panel.
       tags: [providers-internal]
       security: [{ serviceAuth: [] }]
       responses:
         '200':
-          description: Health per provider.
+          description: Health per supplier.
           content:
             application/json:
               schema:
@@ -126,11 +209,86 @@ paths:
                         success_ratio_10m: { type: [number, 'null'], minimum: 0, maximum: 1 }
                         last_error: { type: [string, 'null'] }
                         checked_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/providers/reconciliation/runs:
+    get:
+      operationId: listReconciliationRuns
+      summary: Recent reconciliation runs
+      description: Nightly and manual runs, newest first.
+      tags: [reconciliation]
+      security: [{ serviceAuth: [] }]
+      responses:
+        '200':
+          description: Runs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ReconciliationRun' } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/providers/reconciliation/runs/{id}/mismatches:
+    get:
+      operationId: listReconciliationMismatches
+      summary: Differences found by a run
+      description: Append-only; resolved by a person outside this service.
+      tags: [reconciliation]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Mismatches.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Mismatch' } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/providers/reconciliation/run:
+    post:
+      operationId: runReconciliation
+      summary: Reconcile a window now (admin)
+      description: Compares every request created in [from, to) with the supplier's records. Changes nothing. Scope admin.
+      tags: [reconciliation]
+      security: [{ serviceAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to, admin_id]
+              additionalProperties: false
+              properties:
+                from: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+                to: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+                admin_id: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Finished run.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ReconciliationRun' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
   /api/v1/providers/{provider}/callbacks:
     post:
       operationId: providerCallback
-      summary: Provider callback (public)
-      description: Signature/HMAC and IP allow-list validated by the adapter's ParseCallback.
+      summary: Supplier callback (public)
+      description: |
+        Source IP allow-list and signature (HMAC) are checked; the payload is
+        stored. A valid callback only makes the engine ask the supplier for
+        the status: what the callback claims is never trusted.
       tags: [providers]
       security: []
       parameters: [{ $ref: '#/components/parameters/ProviderCode' }]
@@ -140,9 +298,18 @@ paths:
           application/json:
             schema: { type: object, additionalProperties: true }
       responses:
-        '200': { description: Acknowledged. }
+        '200':
+          description: Acknowledged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: acknowledged }
         '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
         '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
   /healthz:
     get:
       operationId: healthz
@@ -182,32 +349,87 @@ components:
       in: path
       required: true
       schema: { type: string, examples: [mock] }
+    SupplierOrderID:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
   schemas:
     NormalizedError:
       type: object
       required: [code, retryable]
       properties:
         code: { type: string, enum: [INVALID_MSISDN, OPERATOR_UNAVAILABLE, INSUFFICIENT_PROVIDER_BALANCE, PRODUCT_UNAVAILABLE, TIMEOUT, DUPLICATE, UNKNOWN] }
-        retryable: { type: boolean }
+        retryable: { type: boolean, description: A manual retry may succeed. Never triggers an automatic one. }
         message: { type: string }
     Attempt:
       type: object
-      required: [provider_code, attempt, request_ref, status, created_at]
+      required: [provider_code, attempt, request_ref, status, not_sent, requested_by, polls, created_at]
       properties:
         provider_code: { type: string }
         attempt: { type: integer, minimum: 1 }
-        request_ref: { type: string }
-        status: { type: string, enum: [pending, unknown, succeeded, failed] }
+        request_ref: { type: string, description: Idempotency reference sent to the supplier. }
+        status:
+          type: string
+          enum: [pending, sent, processing, unknown, needs_review, succeeded, failed]
+          description: |
+            unknown = outcome not known yet (under review): never re-sent or refunded until the supplier's answer is final.
+            needs_review = the supplier reported something other than what was ordered; a person decides.
+        not_sent: { type: boolean, description: The request provably never reached the supplier. }
+        provider_reference: { type: [string, 'null'] }
         error: { oneOf: [{ $ref: '#/components/schemas/NormalizedError' }, { type: 'null' }] }
+        delivered_amount: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Money' }, { type: 'null' }] }
         latency_ms: { type: [integer, 'null'] }
+        requested_by: { type: string, description: '"system" or "admin:<id>".' }
+        polls: { type: integer, minimum: 0 }
+        next_poll_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+        escalated_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+        sent_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+        completed_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
         created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
     SupplierOrder:
       type: object
-      required: [id, order_id, status, attempts]
+      required: [id, order_id, product_id, operator_code, face_value, status, attempts, created_at, updated_at]
       properties:
         id: { $ref: './components/common.yaml#/components/schemas/UUID' }
         order_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
-        status: { type: string, enum: [accepted, processing, succeeded, failed] }
+        product_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        operator_code: { type: string }
+        face_value: { $ref: './components/common.yaml#/components/schemas/Money' }
+        status: { type: string, enum: [accepted, processing, unknown, needs_review, succeeded, failed] }
         provider_code: { type: [string, 'null'] }
         provider_reference: { type: [string, 'null'] }
+        error: { oneOf: [{ $ref: '#/components/schemas/NormalizedError' }, { type: 'null' }] }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        updated_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
         attempts: { type: array, items: { $ref: '#/components/schemas/Attempt' } }
+    ReconciliationRun:
+      type: object
+      required: [id, window_from, window_to, trigger, started_by, started_at, checked, mismatches, errors]
+      properties:
+        id: { type: integer }
+        window_from: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        window_to: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        trigger: { type: string, enum: [schedule, manual] }
+        started_by: { type: string }
+        started_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        finished_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+        checked: { type: integer, minimum: 0 }
+        mismatches: { type: integer, minimum: 0 }
+        errors: { type: integer, minimum: 0, description: Requests that could not be checked (supplier did not answer). }
+    Mismatch:
+      type: object
+      required: [run_id, request_id, request_ref, provider_code, kind, ours, theirs, created_at]
+      properties:
+        run_id: { type: integer }
+        request_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        request_ref: { type: string }
+        provider_code: { type: string }
+        kind:
+          type: string
+          enum: [status_differs, amount_differs, unresolved, needs_review, unexpected_topup, missing_at_supplier]
+          description: unexpected_topup = the supplier topped up what we recorded as failed (stop any refund).
+        ours: { type: string }
+        theirs: { type: string }
+        details: { type: object, additionalProperties: true }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }

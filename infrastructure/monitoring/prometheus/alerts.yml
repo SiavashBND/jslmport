@@ -21,7 +21,6 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.service }} outbox has more than 1000 unpublished events"
-      # Provider / stuck-order alerts are added with their metrics in Phase 1.
   - name: payments
     rules:
       # Share of closed payments that succeeded (CLAUDE.md §7 payment_success_ratio).
@@ -42,3 +41,68 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.gateway }}: more than 20% of gateway calls fail"
+      # Money and fraud (ADR-0011): every one of these needs a person.
+      - alert: PaymentHeldForReview
+        expr: sum by (gateway, reason) (increase(payments_held_for_review_total[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.gateway }}: a payment was held for review ({{ $labels.reason }}): amount or bank reference does not match"
+  - name: fraud
+    rules:
+      - alert: OrderPaymentConflict
+        expr: sum(increase(order_payment_conflicts_total[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "An unpaid-timeout order has a payment that moved money: not cancelled, check it"
+      - alert: RiskRefusalsSpike
+        expr: sum by (rule) (increase(order_risk_refusals_total[10m])) > 20
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 20 orders refused by rule {{ $labels.rule }} in 10 minutes (possible abuse)"
+      - alert: LoginAbuseSpike
+        expr: sum by (reason) (increase(identity_abuse_blocks_total[10m])) > 50
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 50 login/OTP requests blocked ({{ $labels.reason }}) in 10 minutes"
+  - name: providers
+    rules:
+      # CLAUDE.md §7: supplier success below 90% over 10 minutes.
+      - alert: ProviderSuccessLow
+        expr: |
+          sum by (provider) (increase(provider_requests_total{result="succeeded"}[10m]))
+            / sum by (provider) (increase(provider_requests_total{result=~"succeeded|failed"}[10m])) < 0.9
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.provider }}: top-up success rate below 90% over 10 minutes"
+      - alert: ProviderDown
+        expr: provider_healthy == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.provider }} fails its health check"
+      - alert: TopupHeldForReview
+        expr: sum by (provider) (increase(provider_requests_needs_review_total[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.provider }} reported a top-up that differs from the order: held for review"
+      - alert: TopupOutcomeUnknownEscalated
+        expr: sum by (provider) (increase(provider_requests_escalated_total[1h])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.provider }}: a top-up outcome is still unknown after 24 h (no re-send, no refund until resolved)"
+      - alert: ReconciliationMismatch
+        expr: sum by (provider, kind) (increase(provider_reconciliation_mismatches_total[1h])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Reconciliation with {{ $labels.provider }} found a difference ({{ $labels.kind }})"
+      - alert: ReconciliationNotRun
+        expr: (time() - provider_reconciliation_last_run_timestamp_seconds > 26 * 3600) and provider_reconciliation_last_run_timestamp_seconds > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Nightly supplier reconciliation has not finished for more than 26 hours"
+      - alert: ProviderCallbacksRejected
+        expr: sum by (provider) (increase(provider_callbacks_total{result=~"bad_signature|ip_forbidden"}[10m])) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.provider }}: more than 5 rejected supplier callbacks in 10 minutes"
