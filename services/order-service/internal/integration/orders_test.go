@@ -221,6 +221,20 @@ func (p *stubPayments) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "UNAUTHORIZED")
 		return
 	}
+	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/internal/v1/payments/") {
+		id := strings.TrimPrefix(r.URL.Path, "/internal/v1/payments/")
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for _, it := range p.intents {
+			if it["id"] == id {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(it)
+				return
+			}
+		}
+		writeErr(w, 404, "NOT_FOUND")
+		return
+	}
 	if r.Method != http.MethodPost || r.URL.Path != "/internal/v1/payments/intents" || r.Header.Get("Idempotency-Key") == "" {
 		writeErr(w, 400, "VALIDATION_FAILED")
 		return
@@ -303,6 +317,10 @@ func setup(t *testing.T) *env {
 		PaymentReturnURL: "https://app.test/payment-result?src=app",
 		Log:              log,
 		Now:              now,
+		// Generous limits so feature tests are not bound by the fraud caps;
+		// the risk tests set their own.
+		Risk: app.RiskLimits{UserDailyOrders: 1000, UserDailyAmount: 1 << 50, RecipientDailyOrders: 1000,
+			RecipientDailyUsers: 1000, BurstOrders: 1000, BurstWindow: time.Minute},
 	}
 	h := &httpadapter.Handler{
 		Svc:         svc,
@@ -654,8 +672,20 @@ func TestAdminActionsAndInternalAPI(t *testing.T) {
 	e.exec(`UPDATE orders SET status = 'SupplierFailed', version = version + 1 WHERE id = $1`, id)
 	refundAct := map[string]any{"admin_id": "admin-7", "reason": "all providers failed"}
 	r = e.call("POST", "/internal/v1/orders/"+id+"/refund", admin, refundAct, key("f1"))
-	if r.code != 200 || r.body["status"] != "RefundPending" {
-		t.Fatalf("refund: %d %v", r.code, r.body)
+	if r.code != 202 || r.body["status"] != "pending" || r.body["requested_by"] != "admin-7" {
+		t.Fatalf("refund request: %d %v", r.code, r.body)
+	}
+	// The requester cannot approve their own request.
+	if r := e.call("POST", "/internal/v1/orders/"+id+"/refund/approve", admin, refundAct, key("f1a")); r.code != 403 || r.errCode() != "SAME_ADMIN_NOT_ALLOWED" {
+		t.Fatalf("self-approval: %d %v", r.code, r.body)
+	}
+	if o := e.call("GET", "/internal/v1/orders/"+id, admin, nil); o.body["status"] != "SupplierFailed" {
+		t.Fatalf("a request alone must not move the order: %v", o.body["status"])
+	}
+	r = e.call("POST", "/internal/v1/orders/"+id+"/refund/approve", admin,
+		map[string]any{"admin_id": "admin-9", "reason": "checked with the provider"}, key("f1b"))
+	if r.code != 200 || r.body["order"].(map[string]any)["status"] != "RefundPending" || r.body["refund_request"].(map[string]any)["decided_by"] != "admin-9" {
+		t.Fatalf("refund approve: %d %v", r.code, r.body)
 	}
 	if r := e.call("POST", "/internal/v1/orders/"+id+"/cancel", admin, act); r.code != 409 {
 		t.Fatalf("cancel after payment: %d", r.code)
@@ -683,7 +713,7 @@ func TestAdminActionsAndInternalAPI(t *testing.T) {
 	tl := e.call("GET", "/internal/v1/orders/"+id+"/timeline", admin, nil)
 	entries := tl.body["entries"].([]any)
 	lastE := entries[len(entries)-1].(map[string]any)
-	if lastE["to_status"] != "RefundPending" || lastE["actor"] != "admin" || lastE["actor_id"] != "admin-7" {
+	if lastE["to_status"] != "RefundPending" || lastE["actor"] != "admin" || lastE["actor_id"] != "admin-9" {
 		t.Fatalf("timeline: %v", entries)
 	}
 
@@ -693,6 +723,22 @@ func TestAdminActionsAndInternalAPI(t *testing.T) {
 	e.exec(`UPDATE orders SET status = 'SupplierFailed' WHERE id = $1`, id2)
 	if r := e.call("POST", "/internal/v1/orders/"+id2+"/refund", admin, refundAct, key("f2")); r.code != 422 || r.errCode() != "PAYMENT_NOT_FOUND" {
 		t.Fatalf("refund without payment: %d %v", r.code, r.body)
+	}
+
+	// Every admin action is in the audit log, and the chain verifies.
+	au := e.call("GET", "/internal/v1/audit?target_id="+id, admin, nil)
+	var actions []string
+	for _, x := range au.body["items"].([]any) {
+		actions = append(actions, x.(map[string]any)["action"].(string))
+	}
+	if strings.Join(actions, ",") != "refund.approved,refund.requested,order.retry" {
+		t.Fatalf("audit: %v", actions)
+	}
+	if v := e.call("GET", "/internal/v1/audit/verify", admin, nil); v.body["ok"] != true || v.body["entries"] != 3.0 {
+		t.Fatalf("audit verify: %v", v.body)
+	}
+	if r := e.call("GET", "/internal/v1/audit", reader, nil); r.code != 403 {
+		t.Fatalf("reader reads audit: %d", r.code)
 	}
 }
 

@@ -154,3 +154,33 @@ func TestExpired(t *testing.T) {
 		t.Error("not expired at ExpiresAt")
 	}
 }
+
+func TestHoldForReview(t *testing.T) {
+	now := time.Now()
+	in := Intent{Status: StatusRedirected, Amount: money.Money{Amount: 1000, Currency: "IRR"}}
+	paid := int64(900)
+	if err := in.Hold(ReviewAmountMismatch, "REF", &paid, "differs", now); err != nil {
+		t.Fatal(err)
+	}
+	if in.Status != StatusNeedsReview || *in.ReviewReason != ReviewAmountMismatch || *in.PaidAmount != 900 || *in.GatewayReference != "REF" {
+		t.Fatalf("%+v", in)
+	}
+	if in.Status.IsOpen() || in.Status.IsPaid() || in.Refundable() != 0 {
+		t.Fatal("a held payment is neither open, paid nor refundable")
+	}
+	if err := in.ApplyRefund(100, now); err == nil {
+		t.Fatal("refund of a held payment")
+	}
+	if err := in.Hold(ReviewAmountMismatch, "", nil, "", now); err == nil {
+		t.Fatal("hold twice")
+	}
+	for _, from := range []Status{StatusCreated, StatusSucceeded, StatusFailed, StatusExpired} {
+		x := Intent{Status: from}
+		if err := x.Hold(ReviewAmountNotConfirmed, "", nil, "", now); err == nil {
+			t.Fatalf("hold from %s", from)
+		}
+	}
+	if !CanTransition(StatusNeedsReview, StatusSucceeded) || !CanTransition(StatusNeedsReview, StatusFailed) || CanTransition(StatusNeedsReview, StatusRefunded) {
+		t.Fatal("review resolution transitions")
+	}
+}

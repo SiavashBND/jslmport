@@ -40,6 +40,14 @@ type Config struct {
 	OTPPerMinute     int
 	OTPPerHour       int
 
+	// Abuse protection.
+	OTPDevicePerDay     int
+	LockAfterFailures   int
+	LockWindow          time.Duration
+	LockFor             time.Duration
+	RegistrationsPerIP  int
+	RegistrationsPerDev int
+
 	SMSProvider string // mock (M1.11 adds a real provider)
 
 	// ServiceClientsFile lists service accounts allowed to get service
@@ -79,6 +87,13 @@ func Load() (Config, error) {
 		OTPPerMinute:     env.Int("OTP_RATE_PER_MINUTE", 1),
 		OTPPerHour:       env.Int("OTP_RATE_PER_HOUR", 5),
 
+		OTPDevicePerDay:     env.Int("OTP_RATE_PER_DEVICE_PER_DAY", 10),
+		LockAfterFailures:   env.Int("LOGIN_LOCK_AFTER_FAILURES", 10),
+		LockWindow:          env.Duration("LOGIN_LOCK_WINDOW", time.Hour),
+		LockFor:             env.Duration("LOGIN_LOCK_DURATION", 30*time.Minute),
+		RegistrationsPerIP:  env.Int("REGISTRATIONS_PER_IP_PER_DAY", 10),
+		RegistrationsPerDev: env.Int("REGISTRATIONS_PER_DEVICE_PER_DAY", 2),
+
 		SMSProvider: env.String("SMS_PROVIDER", "mock"),
 
 		ServiceClientsFile: env.String("SERVICE_CLIENTS_FILE", ""),
@@ -93,6 +108,12 @@ func Load() (Config, error) {
 	}
 	if len(c.OTPPepper) < 16 {
 		errs = append(errs, errors.New("OTP_PEPPER must be at least 16 characters"))
+	}
+	if c.LockAfterFailures < 3 || c.LockFor < time.Minute {
+		errs = append(errs, errors.New("LOGIN_LOCK_AFTER_FAILURES must be >= 3 and LOGIN_LOCK_DURATION >= 1m"))
+	}
+	if c.RegistrationsPerIP < 1 || c.RegistrationsPerDev < 1 || c.OTPDevicePerDay < 1 {
+		errs = append(errs, errors.New("registration and device limits must be >= 1"))
 	}
 	if c.OTPLength < 4 || c.OTPLength > 8 {
 		errs = append(errs, errors.New("OTP_LENGTH must be 4..8"))

@@ -137,9 +137,17 @@ func run(args []string) error {
 				{Name: "otp-1h", Max: cfg.OTPPerHour, Window: time.Hour},
 			},
 			AccessTTL: cfg.AccessTTL, RefreshTTL: cfg.RefreshTTL,
+			DeviceOTPLimits: []ratelimit.Limit{
+				{Name: "otp-dev-1m", Max: cfg.OTPPerMinute, Window: time.Minute},
+				{Name: "otp-dev-1h", Max: cfg.OTPPerHour, Window: time.Hour},
+				{Name: "otp-dev-1d", Max: cfg.OTPDevicePerDay, Window: 24 * time.Hour},
+			},
+			LockAfterFailures: cfg.LockAfterFailures, LockWindow: cfg.LockWindow, LockFor: cfg.LockFor,
+			RegistrationIPLimits:     []ratelimit.Limit{{Name: "reg-ip-1d", Max: cfg.RegistrationsPerIP, Window: 24 * time.Hour}},
+			RegistrationDeviceLimits: []ratelimit.Limit{{Name: "reg-dev-1d", Max: cfg.RegistrationsPerDev, Window: 24 * time.Hour}},
 		},
 		Repo: repo, OTP: redisstore.OTPStore{Client: rdb}, Limiter: &ratelimit.Limiter{Client: rdb},
-		SMS: mockSMS, Tokens: signer, Revoked: revocations, Log: log,
+		SMS: mockSMS, Tokens: signer, Revoked: revocations, Locks: redisstore.Locks{Client: rdb}, Log: log,
 	}
 	handler := &httpadapter.Handler{
 		Auth:     authSvc,

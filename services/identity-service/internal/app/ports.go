@@ -36,6 +36,13 @@ type Revocations interface {
 	IsRevoked(ctx context.Context, sessionID string) (bool, error)
 }
 
+// Locks are temporary login locks (Redis keys with a TTL).
+type Locks interface {
+	Lock(ctx context.Context, key string, ttl time.Duration) error
+	// LockedFor returns how long the key stays locked (0 when not locked).
+	LockedFor(ctx context.Context, key string) (time.Duration, error)
+}
+
 // AccessToken is a signed JWT.
 type AccessToken struct {
 	Token     string

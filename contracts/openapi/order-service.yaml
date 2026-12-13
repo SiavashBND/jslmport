@@ -17,6 +17,8 @@ servers:
 tags:
   - name: orders
   - name: orders-internal
+  - name: risk
+  - name: audit
   - name: ops
 security:
   - bearerAuth: []
@@ -32,7 +34,8 @@ paths:
         Errors: 400 VALIDATION_ERROR, 422 QUOTE_NOT_FOUND, 422 QUOTE_EXPIRED,
         409 QUOTE_ALREADY_CONSUMED, 422 OPERATOR_NOT_DETECTED,
         422 MSISDN_OPERATOR_MISMATCH, 409 IDEMPOTENCY_KEY_MISMATCH,
-        503 PRICING_UNAVAILABLE / CATALOG_UNAVAILABLE.
+        503 PRICING_UNAVAILABLE / CATALOG_UNAVAILABLE; fraud controls:
+        403 ORDER_REFUSED, 422 DAILY_LIMIT_REACHED, 429 ORDER_RATE_LIMITED.
         Repeating with the same Idempotency-Key returns the same order
         (header Idempotency-Replayed: true).
       tags: [orders]
@@ -58,8 +61,19 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
         '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
         '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403':
+          description: |
+            ORDER_REFUSED — refused by fraud controls (blocked user or number, or too
+            many accounts ordering for one number). The rule is deliberately not named.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
-        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+        '422':
+          description: |
+            Business rule, including DAILY_LIMIT_REACHED (details.limit: user_orders |
+            user_amount | recipient_orders; rolling 24 hours, every order counts
+            whatever its status). A refused order does not use up its quote.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+        '429': { $ref: './components/common.yaml#/components/responses/TooManyRequests' }
         '503': { $ref: './components/common.yaml#/components/responses/ServiceUnavailable' }
     get:
       operationId: listOrders
@@ -241,10 +255,10 @@ paths:
     post:
       operationId: cancelOrderInternal
       summary: Cancel an order (admin)
-      description: Same rules as the public cancel; actor recorded as admin.
+      description: Same rules as the public cancel; actor recorded as admin; audited.
       tags: [orders-internal]
       security: [{ serviceAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/OrderID' }]
+      parameters: [{ $ref: '#/components/parameters/OrderID' }, { $ref: '#/components/parameters/AdminIP' }]
       requestBody: { $ref: '#/components/requestBodies/AdminAction' }
       responses:
         '200':
@@ -264,6 +278,7 @@ paths:
       security: [{ serviceAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/OrderID'
+        - $ref: '#/components/parameters/AdminIP'
         - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
       requestBody: { $ref: '#/components/requestBodies/AdminAction' }
       responses:
@@ -277,27 +292,216 @@ paths:
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
   /internal/v1/orders/{id}/refund:
     post:
-      operationId: refundOrder
-      summary: Refund (admin)
-      description: SupplierFailed → RefundPending; emits RefundRequested. Requires scope admin.
+      operationId: requestRefund
+      summary: Request a refund (admin, first of two)
+      description: |
+        Records a refund request for a SupplierFailed order. Nothing moves until a
+        different admin approves it (two-person rule, enforced here and in the
+        database). Audited. Requires scope admin.
       tags: [orders-internal]
       security: [{ serviceAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/OrderID'
         - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AdminIP'
       requestBody: { $ref: '#/components/requestBodies/AdminAction' }
       responses:
-        '200':
-          description: Order in RefundPending.
-          content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '202':
+          description: Request recorded, waiting for a second admin.
+          content: { application/json: { schema: { $ref: '#/components/schemas/RefundRequest' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409':
+          description: INVALID_TRANSITION, or REFUND_REQUEST_ALREADY_PENDING.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+        '422':
+          description: PAYMENT_NOT_FOUND — the order has no payment to refund.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+  /internal/v1/orders/{id}/refund/approve:
+    post:
+      operationId: approveRefund
+      summary: Approve the pending refund (admin, second of two)
+      description: |
+        SupplierFailed → RefundPending and RefundRequested, in one transaction with
+        the decision and its audit entry. The approver must differ from the
+        requester (403 SAME_ADMIN_NOT_ALLOWED). Requires scope admin.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrderID'
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AdminIP'
+      requestBody: { $ref: '#/components/requestBodies/AdminAction' }
+      responses:
+        '200': { $ref: '#/components/responses/RefundDecision' }
         '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
         '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
         '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
         '422':
-          description: PAYMENT_NOT_FOUND — the order has no payment to refund.
+          description: NO_PENDING_REFUND_REQUEST or PAYMENT_NOT_FOUND.
           content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+  /internal/v1/orders/{id}/refund/reject:
+    post:
+      operationId: rejectRefund
+      summary: Reject the pending refund (admin)
+      description: Closes the request without changing the order. Audited. Same two-person rule.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrderID'
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AdminIP'
+      requestBody: { $ref: '#/components/requestBodies/AdminAction' }
+      responses:
+        '200': { $ref: '#/components/responses/RefundDecision' }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422':
+          description: NO_PENDING_REFUND_REQUEST.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+  /internal/v1/risk/blocks:
+    get:
+      operationId: listBlocks
+      summary: Blocklist history
+      description: Append-only history of blocks and unblocks, newest first. Scope orders:read or admin.
+      tags: [risk]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [user, msisdn] } }
+        - { name: value, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200':
+          description: Entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/BlockEntry' } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+    post:
+      operationId: block
+      summary: Block a user or a recipient number (admin)
+      description: Appends a block (optionally expiring). Audited. Requires scope admin.
+      tags: [risk]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminIP' }]
+      requestBody: { $ref: '#/components/requestBodies/BlockInput' }
+      responses:
+        '201':
+          description: Blocked.
+          content: { application/json: { schema: { $ref: '#/components/schemas/BlockEntry' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/risk/blocks/unblock:
+    post:
+      operationId: unblock
+      summary: Lift a block (admin)
+      description: Appends an unblock entry; history is never edited. Audited. Requires scope admin.
+      tags: [risk]
+      security: [{ serviceAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminIP' }]
+      requestBody: { $ref: '#/components/requestBodies/BlockInput' }
+      responses:
+        '200':
+          description: Unblocked.
+          content: { application/json: { schema: { $ref: '#/components/schemas/BlockEntry' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /internal/v1/risk/events:
+    get:
+      operationId: listRiskEvents
+      summary: Refused and suspicious order attempts
+      description: Newest first, default the last 24 hours. Scope orders:read or admin.
+      tags: [risk]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200':
+          description: Events.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [rule, user_id, recipient_msisdn, order_id, details, created_at]
+                      properties:
+                        rule: { type: string, examples: [recipient_many_accounts] }
+                        user_id: { type: [string, 'null'], format: uuid }
+                        recipient_msisdn: { type: [string, 'null'] }
+                        order_id: { type: [string, 'null'], format: uuid }
+                        details: { type: object }
+                        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/audit:
+    get:
+      operationId: listAudit
+      summary: Admin audit log
+      description: |
+        Append-only, hash-chained log of every admin action (who, what, before and
+        after, IP, time). Newest first. Requires scope admin.
+      tags: [audit]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: target_type, in: query, schema: { type: string } }
+        - { name: target_id, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200':
+          description: Entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AuditEntry' } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/audit/verify:
+    get:
+      operationId: verifyAudit
+      summary: Verify the audit hash chain
+      description: Recomputes every hash; reports the first changed, missing or reordered entry.
+      tags: [audit]
+      security: [{ serviceAuth: [] }]
+      responses:
+        '200':
+          description: Result.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, ok, broken_at]
+                properties:
+                  entries: { type: integer }
+                  ok: { type: boolean }
+                  broken_at: { type: [integer, 'null'] }
+                  problem: { type: string }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
   /healthz:
     get:
       operationId: healthz
@@ -338,7 +542,38 @@ components:
       in: path
       required: true
       schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
+    AdminIP:
+      name: X-Admin-IP
+      in: header
+      required: false
+      description: The admin's own IP as seen by the admin panel (stored in the audit log).
+      schema: { type: string, maxLength: 64 }
+  responses:
+    RefundDecision:
+      description: The order and the decided request.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [order, refund_request]
+            properties:
+              order: { $ref: '#/components/schemas/Order' }
+              refund_request: { $ref: '#/components/schemas/RefundRequest' }
   requestBodies:
+    BlockInput:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [kind, value, reason, admin_id]
+            additionalProperties: false
+            properties:
+              kind: { type: string, enum: [user, msisdn] }
+              value: { type: string, description: A user id (uuid) or an Afghan number (+937XXXXXXXX). }
+              reason: { type: string, minLength: 3, maxLength: 500 }
+              admin_id: { type: string }
+              expires_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
     AdminAction:
       required: true
       content:
@@ -351,6 +586,49 @@ components:
               admin_id: { type: string }
               reason: { type: string, minLength: 3, maxLength: 500 }
   schemas:
+    RefundRequest:
+      type: object
+      required: [id, order_id, requested_by, reason, status, decided_by, decision_note, created_at, decided_at]
+      properties:
+        id: { type: string, format: uuid }
+        order_id: { type: string, format: uuid }
+        requested_by: { type: string }
+        reason: { type: string }
+        status: { type: string, enum: [pending, approved, rejected] }
+        decided_by: { type: [string, 'null'] }
+        decision_note: { type: [string, 'null'] }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        decided_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+    BlockEntry:
+      type: object
+      required: [id, kind, value, action, reason, actor_id, expires_at, created_at]
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [user, msisdn] }
+        value: { type: string }
+        action: { type: string, enum: [block, unblock] }
+        reason: { type: string }
+        actor_id: { type: string }
+        expires_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+    AuditEntry:
+      type: object
+      required: [id, action, target_type, target_id, actor_id, via, reason, created_at, prev_hash, hash]
+      properties:
+        id: { type: integer }
+        action: { type: string, examples: [refund.approved] }
+        target_type: { type: string }
+        target_id: { type: string }
+        actor_id: { type: string, description: The person, from the admin panel. }
+        via: { type: string, description: The calling service account. }
+        client_ip: { type: string }
+        request_id: { type: string }
+        reason: { type: string }
+        before: { description: State before the action. }
+        after: { description: State after the action. }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        prev_hash: { type: string }
+        hash: { type: string }
     OrderStatus:
       type: string
       enum: [Created, AwaitingPayment, Paid, Processing, Completed, Cancelled, PaymentFailed, SupplierFailed, RefundPending, Refunded]

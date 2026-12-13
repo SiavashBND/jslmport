@@ -63,6 +63,8 @@ type intentDTO struct {
 	RedirectURL      *string               `json:"redirect_url"`
 	GatewayReference *string               `json:"gateway_reference"`
 	FailureReason    *domain.FailureReason `json:"failure_reason"`
+	ReviewReason     *domain.ReviewReason  `json:"review_reason"`
+	PaidAmount       *money.Money          `json:"paid_amount"`
 	ExpiresAt        time.Time             `json:"expires_at"`
 	CreatedAt        time.Time             `json:"created_at"`
 	VerifiedAt       *time.Time            `json:"verified_at"`
@@ -73,7 +75,10 @@ func toIntent(in domain.Intent) intentDTO {
 	d := intentDTO{ID: in.ID, OrderID: in.OrderID, UserID: in.UserID, Amount: in.Amount,
 		RefundedAmount: money.Money{Amount: in.RefundedAmount, Currency: in.Amount.Currency},
 		Gateway:        in.Gateway, Status: in.Status, GatewayReference: in.GatewayReference, FailureReason: in.FailureReason,
-		ExpiresAt: in.ExpiresAt.UTC(), CreatedAt: in.CreatedAt.UTC()}
+		ExpiresAt: in.ExpiresAt.UTC(), CreatedAt: in.CreatedAt.UTC(), ReviewReason: in.ReviewReason}
+	if in.PaidAmount != nil {
+		d.PaidAmount = &money.Money{Amount: *in.PaidAmount, Currency: in.Amount.Currency}
+	}
 	if in.Status == domain.StatusRedirected {
 		// Only an open session can still be paid; never hand out stale links.
 		d.RedirectURL = in.RedirectURL
@@ -221,6 +226,8 @@ func resultStatus(s domain.Status) string {
 		return "failed"
 	case s == domain.StatusExpired:
 		return "expired"
+	case s == domain.StatusNeedsReview:
+		return "review"
 	}
 	return "pending"
 }

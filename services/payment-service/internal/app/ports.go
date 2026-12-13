@@ -57,9 +57,13 @@ const (
 
 type VerifyRes struct {
 	Outcome   VerifyOutcome
-	Reference string               // with VerifyPaid
-	Reason    domain.FailureReason // with VerifyNotPaid
-	Message   string
+	Reference string // with VerifyPaid
+	// PaidAmount is the amount the gateway says it captured (with VerifyPaid).
+	// Adapters must fill it from the gateway's own answer; a paid result
+	// without it, or with another amount than the intent's, is held for review.
+	PaidAmount *money.Money
+	Reason     domain.FailureReason // with VerifyNotPaid
+	Message    string
 }
 
 type RefundReq struct {
@@ -92,6 +96,8 @@ type Event struct {
 var (
 	ErrDuplicate       = errors.New("already exists")
 	ErrVersionConflict = errors.New("payment was changed concurrently")
+	// ErrReferenceReused: a bank reference that already settled another payment.
+	ErrReferenceReused = errors.New("gateway reference already used by another payment")
 )
 
 type Attempt struct {

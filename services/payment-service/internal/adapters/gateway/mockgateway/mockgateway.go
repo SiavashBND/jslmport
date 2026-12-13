@@ -116,15 +116,19 @@ func (g *Gateway) Verify(ctx context.Context, authority string, amount money.Mon
 	if err != nil {
 		return app.VerifyRes{}, err
 	}
-	switch {
-	case s == nil:
+	if s == nil {
 		return app.VerifyRes{Outcome: app.VerifyNotPaid, Reason: domain.ReasonVerifyFailed, Message: "unknown authority"}, nil
-	case s.Amount != amount:
-		return app.VerifyRes{Outcome: app.VerifyNotPaid, Reason: domain.ReasonVerifyFailed, Message: "amount mismatch"}, nil
 	}
 	switch s.Status {
 	case Paid:
-		return app.VerifyRes{Outcome: app.VerifyPaid, Reference: *s.Reference}, nil
+		// Like a real gateway, report what was actually captured; the service
+		// compares it with the locked amount.
+		paid := s.Amount
+		msg := ""
+		if paid != amount {
+			msg = "captured amount differs from the requested amount"
+		}
+		return app.VerifyRes{Outcome: app.VerifyPaid, Reference: *s.Reference, PaidAmount: &paid, Message: msg}, nil
 	case Declined:
 		return app.VerifyRes{Outcome: app.VerifyNotPaid, Reason: domain.ReasonDeclined, Message: "declined by the issuing bank"}, nil
 	case Cancelled:

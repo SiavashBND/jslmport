@@ -61,3 +61,21 @@ func (r Revocations) IsRevoked(ctx context.Context, sid string) (bool, error) {
 	n, err := r.Client.Exists(ctx, "revoked:sid:"+sid).Result()
 	return n == 1, err
 }
+
+// Locks: `lock:{key}` with a TTL.
+type Locks struct{ Client *redis.Client }
+
+func (l Locks) Lock(ctx context.Context, key string, ttl time.Duration) error {
+	return l.Client.Set(ctx, "lock:"+key, 1, ttl).Err()
+}
+
+func (l Locks) LockedFor(ctx context.Context, key string) (time.Duration, error) {
+	d, err := l.Client.PTTL(ctx, "lock:"+key).Result()
+	if err != nil {
+		return 0, err
+	}
+	if d < 0 {
+		return 0, nil
+	}
+	return d, nil
+}

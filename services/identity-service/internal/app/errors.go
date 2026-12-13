@@ -16,5 +16,7 @@ var (
 	ErrUserBlocked         = apperr.New(http.StatusForbidden, "USER_BLOCKED", "this account is blocked")
 	ErrInvalidRefreshToken = apperr.New(http.StatusUnauthorized, "INVALID_REFRESH_TOKEN", "refresh token is invalid or expired")
 	ErrRefreshTokenReused  = apperr.New(http.StatusUnauthorized, "REFRESH_TOKEN_REUSED", "refresh token was already used; session revoked")
+	ErrTemporarilyLocked   = apperr.New(http.StatusTooManyRequests, "LOGIN_TEMPORARILY_LOCKED", "too many wrong codes; try again later")
+	ErrRegistrationLimited = apperr.New(http.StatusTooManyRequests, "REGISTRATION_LIMITED", "too many new accounts from this device or network")
 	ErrTooManyAddresses    = apperr.BusinessRule("TOO_MANY_ADDRESSES", "address limit reached")
 )

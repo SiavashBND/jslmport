@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,6 +34,38 @@ type AuthConfig struct {
 	OTPLimits        []ratelimit.Limit // per phone and per IP
 	AccessTTL        time.Duration     // 15m (used for revocation TTL)
 	RefreshTTL       time.Duration     // 30d
+
+	// Abuse protection (fraud controls, ADR-0011).
+	// DeviceOTPLimits apply to OTP requests per device id (when the app sends one).
+	DeviceOTPLimits []ratelimit.Limit
+	// LockAfterFailures wrong codes within LockWindow lock the phone (and the
+	// device that sent them) for LockFor. Zero disables the lockout.
+	LockAfterFailures int
+	LockWindow        time.Duration
+	LockFor           time.Duration
+	// RegistrationLimits cap new accounts per client IP and per device.
+	RegistrationIPLimits     []ratelimit.Limit
+	RegistrationDeviceLimits []ratelimit.Limit
+}
+
+// DefaultAbuseConfig fills the abuse-protection defaults.
+func (c *AuthConfig) DefaultAbuseConfig() {
+	if c.DeviceOTPLimits == nil {
+		c.DeviceOTPLimits = []ratelimit.Limit{
+			{Name: "otp-dev-1m", Max: 1, Window: time.Minute},
+			{Name: "otp-dev-1h", Max: 5, Window: time.Hour},
+			{Name: "otp-dev-1d", Max: 10, Window: 24 * time.Hour},
+		}
+	}
+	if c.LockAfterFailures == 0 {
+		c.LockAfterFailures, c.LockWindow, c.LockFor = 10, time.Hour, 30*time.Minute
+	}
+	if c.RegistrationIPLimits == nil {
+		c.RegistrationIPLimits = []ratelimit.Limit{{Name: "reg-ip-1d", Max: 10, Window: 24 * time.Hour}}
+	}
+	if c.RegistrationDeviceLimits == nil {
+		c.RegistrationDeviceLimits = []ratelimit.Limit{{Name: "reg-dev-1d", Max: 2, Window: 24 * time.Hour}}
+	}
 }
 
 // DefaultOTPLimits: 1 per 60s and 5 per hour.
@@ -51,6 +84,7 @@ type AuthService struct {
 	SMS     SMSSender
 	Tokens  TokenIssuer
 	Revoked Revocations
+	Locks   Locks
 	Log     *slog.Logger
 	Now     func() time.Time
 	NewID   func() uuid.UUID
@@ -63,6 +97,9 @@ var (
 	otpVerifications = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "identity_otp_verifications_total", Help: "OTP verifications by result.",
 	}, []string{"result"})
+	abuseBlocks = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "identity_abuse_blocks_total", Help: "Requests refused by abuse protection, by reason.",
+	}, []string{"reason"})
 	logins = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "identity_logins_total", Help: "Successful logins.",
 	}, []string{"new_user"})
@@ -101,7 +138,7 @@ type OTPSent struct {
 
 // RequestOTP rate-limits by phone and IP, stores a hashed code and sends it.
 // The answer is identical for known and unknown numbers.
-func (s *AuthService) RequestOTP(ctx context.Context, rawPhone, clientIP string) (OTPSent, error) {
+func (s *AuthService) RequestOTP(ctx context.Context, rawPhone, clientIP, deviceID string) (OTPSent, error) {
 	ctx, span := otelx.Tracer("identity/app").Start(ctx, "auth.RequestOTP")
 	defer span.End()
 
@@ -110,17 +147,27 @@ func (s *AuthService) RequestOTP(ctx context.Context, rawPhone, clientIP string)
 		otpRequests.WithLabelValues("invalid_phone").Inc()
 		return OTPSent{}, err
 	}
-	for _, subject := range []string{"phone:" + p.E164, "ip:" + clientIP} {
-		res, err := s.Limiter.Allow(ctx, subject, s.Cfg.OTPLimits...)
-		if err != nil {
-			return OTPSent{}, apperr.Internal(fmt.Errorf("rate limit: %w", err))
-		}
-		if !res.Allowed {
+	if len(deviceID) > 128 {
+		return OTPSent{}, apperr.Validation("invalid device id", map[string]any{"field": "device_id"})
+	}
+	if err := s.checkLocked(ctx, p.E164, deviceID); err != nil {
+		otpRequests.WithLabelValues("locked").Inc()
+		return OTPSent{}, err
+	}
+	checks := []struct {
+		subject string
+		limits  []ratelimit.Limit
+	}{{"phone:" + p.E164, s.Cfg.OTPLimits}, {"ip:" + clientIP, s.Cfg.OTPLimits}}
+	if deviceID != "" {
+		checks = append(checks, struct {
+			subject string
+			limits  []ratelimit.Limit
+		}{"device:" + deviceID, s.Cfg.DeviceOTPLimits})
+	}
+	for _, c := range checks {
+		if err := s.limit(ctx, c.subject, c.limits); err != nil {
 			otpRequests.WithLabelValues("rate_limited").Inc()
-			secs := int(res.RetryAfter.Round(time.Second).Seconds())
-			return OTPSent{}, apperr.RateLimited("too many code requests").WithDetails(map[string]any{
-				"retry_after": max(secs, 1), "limit": res.Limit.Name,
-			})
+			return OTPSent{}, err
 		}
 	}
 
@@ -150,9 +197,10 @@ func otpMessage(code string) string {
 
 // VerifyInput is the OTP verification request.
 type VerifyInput struct {
-	Phone  string
-	Code   string
-	Device domain.DeviceInput
+	Phone    string
+	Code     string
+	Device   domain.DeviceInput
+	ClientIP string
 }
 
 // LoginResult is returned after a successful verification or refresh.
@@ -179,6 +227,12 @@ func (s *AuthService) VerifyOTP(ctx context.Context, in VerifyInput) (LoginResul
 	if len(in.Code) != s.Cfg.OTPLength {
 		return LoginResult{}, apperr.Validation("invalid code format", map[string]any{"field": "code"})
 	}
+	// A locked phone or device is refused before the code is even looked at,
+	// so a lock cannot be bypassed by guessing right.
+	if err := s.checkLocked(ctx, p.E164, in.Device.DeviceID); err != nil {
+		otpVerifications.WithLabelValues("locked_out").Inc()
+		return LoginResult{}, err
+	}
 	res, attempts, err := s.OTP.Check(ctx, p.E164, domain.HashOTP(s.Cfg.OTPPepper, p.E164, in.Code), s.Cfg.OTPMaxAttempts)
 	if err != nil {
 		return LoginResult{}, apperr.Internal(fmt.Errorf("check otp: %w", err))
@@ -189,12 +243,30 @@ func (s *AuthService) VerifyOTP(ctx context.Context, in VerifyInput) (LoginResul
 		return LoginResult{}, ErrOTPExpired
 	case domain.OTPLocked:
 		otpVerifications.WithLabelValues("locked").Inc()
+		if err := s.countFailure(ctx, p.E164, in.Device.DeviceID); err != nil {
+			return LoginResult{}, err
+		}
 		return LoginResult{}, ErrOTPAttemptsExceeded
 	case domain.OTPInvalid:
 		otpVerifications.WithLabelValues("invalid").Inc()
+		if err := s.countFailure(ctx, p.E164, in.Device.DeviceID); err != nil {
+			return LoginResult{}, err
+		}
 		return LoginResult{}, ErrOTPInvalid.WithDetails(map[string]any{"attempts_left": max(s.Cfg.OTPMaxAttempts-attempts, 0)})
 	}
 	otpVerifications.WithLabelValues("valid").Inc()
+
+	// Mass account creation: a new account counts against the client IP and
+	// the device. Existing users are never affected.
+	existing, err := s.Repo.UserByPhone(ctx, p.E164)
+	if err != nil {
+		return LoginResult{}, apperr.Internal(err)
+	}
+	if existing == nil {
+		if err := s.limitRegistration(ctx, in.ClientIP, in.Device.DeviceID); err != nil {
+			return LoginResult{}, err
+		}
+	}
 
 	var out LoginResult
 	var roles []string
@@ -242,6 +314,98 @@ func (s *AuthService) VerifyOTP(ctx context.Context, in VerifyInput) (LoginResul
 	ctx = reqctx.WithUserID(ctx, out.User.ID.String())
 	s.Log.InfoContext(ctx, "user logged in", "new_user", out.IsNewUser, "platform", in.Device.Platform)
 	return out, nil
+}
+
+// limit counts one hit for subject and returns a 429 when a limit is exceeded.
+func (s *AuthService) limit(ctx context.Context, subject string, limits []ratelimit.Limit) error {
+	if len(limits) == 0 {
+		return nil
+	}
+	res, err := s.Limiter.Allow(ctx, subject, limits...)
+	if err != nil {
+		return apperr.Internal(fmt.Errorf("rate limit: %w", err))
+	}
+	if !res.Allowed {
+		secs := int(res.RetryAfter.Round(time.Second).Seconds())
+		return apperr.RateLimited("too many code requests").WithDetails(map[string]any{
+			"retry_after": max(secs, 1), "limit": res.Limit.Name,
+		})
+	}
+	return nil
+}
+
+func lockKeys(phone, deviceID string) []string {
+	keys := []string{"phone:" + phone}
+	if deviceID != "" {
+		keys = append(keys, "device:"+deviceID)
+	}
+	return keys
+}
+
+// checkLocked refuses a phone or device under a temporary lock.
+func (s *AuthService) checkLocked(ctx context.Context, phone, deviceID string) error {
+	if s.Locks == nil {
+		return nil
+	}
+	for _, k := range lockKeys(phone, deviceID) {
+		left, err := s.Locks.LockedFor(ctx, k)
+		if err != nil {
+			return apperr.Internal(fmt.Errorf("lock check: %w", err))
+		}
+		if left > 0 {
+			abuseBlocks.WithLabelValues("locked").Inc()
+			return ErrTemporarilyLocked.WithDetails(map[string]any{"retry_after": max(int(left.Round(time.Second).Seconds()), 1)})
+		}
+	}
+	return nil
+}
+
+// countFailure records a wrong code; reaching the threshold locks the phone
+// and the device for LockFor.
+func (s *AuthService) countFailure(ctx context.Context, phone, deviceID string) error {
+	if s.Locks == nil || s.Cfg.LockAfterFailures <= 0 {
+		return nil
+	}
+	lim := ratelimit.Limit{Name: "otp-fail", Max: s.Cfg.LockAfterFailures - 1, Window: s.Cfg.LockWindow}
+	for _, k := range lockKeys(phone, deviceID) {
+		res, err := s.Limiter.Allow(ctx, k, lim)
+		if err != nil {
+			return apperr.Internal(fmt.Errorf("failure count: %w", err))
+		}
+		if res.Allowed {
+			continue
+		}
+		if err := s.Locks.Lock(ctx, k, s.Cfg.LockFor); err != nil {
+			return apperr.Internal(fmt.Errorf("lock: %w", err))
+		}
+		abuseBlocks.WithLabelValues("lock_set").Inc()
+		s.Log.WarnContext(ctx, "login temporarily locked after repeated wrong codes", "subject", maskSubject(k), "for", s.Cfg.LockFor.String())
+	}
+	return nil
+}
+
+func maskSubject(k string) string {
+	if p, ok := strings.CutPrefix(k, "phone:"); ok {
+		return "phone:" + mask.Phone(p)
+	}
+	return k
+}
+
+// limitRegistration caps new accounts per IP and per device.
+func (s *AuthService) limitRegistration(ctx context.Context, clientIP, deviceID string) error {
+	for _, c := range []struct {
+		subject string
+		limits  []ratelimit.Limit
+	}{{"ip:" + clientIP, s.Cfg.RegistrationIPLimits}, {"device:" + deviceID, s.Cfg.RegistrationDeviceLimits}} {
+		if clientIP == "" && strings.HasPrefix(c.subject, "ip:") {
+			continue
+		}
+		if err := s.limit(ctx, "reg:"+c.subject, c.limits); err != nil {
+			abuseBlocks.WithLabelValues("registration_limit").Inc()
+			return ErrRegistrationLimited.WithDetails(map[string]any{"limit": c.limits[0].Name})
+		}
+	}
+	return nil
 }
 
 // register creates the user, default role and profile and enqueues

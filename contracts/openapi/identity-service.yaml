@@ -27,7 +27,10 @@ paths:
       summary: Send an OTP code by SMS
       description: |
         Stores a hashed code in Redis (`otp:{phone}`, TTL 2 min, max 5 attempts).
-        Rate limited: 1 per 60 s and 5 per hour per phone and per IP.
+        Rate limited: 1 per 60 s and 5 per hour per phone and per IP; when the app
+        sends `device_id`, also 1 per 60 s, 5 per hour and 10 per day per device.
+        A phone or device under a temporary lock (10 wrong codes in an hour lock it
+        for 30 minutes) gets 429 LOGIN_TEMPORARILY_LOCKED.
       tags: [auth]
       security: []
       parameters: [{ $ref: './components/common.yaml#/components/parameters/RequestID' }]
@@ -41,6 +44,7 @@ paths:
               additionalProperties: false
               properties:
                 phone: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+                device_id: { type: string, maxLength: 128, description: Stable install id of the app (same as device.device_id at verify). }
       responses:
         '202':
           description: Code sent (the same response is returned for unknown numbers).
@@ -58,7 +62,11 @@ paths:
     post:
       operationId: verifyOtp
       summary: Verify the OTP and issue tokens
-      description: Creates the user on first login. Returns 422 OTP_INVALID / OTP_EXPIRED / OTP_ATTEMPTS_EXCEEDED.
+      description: |
+        Creates the user on first login. Returns 422 OTP_INVALID / OTP_EXPIRED / OTP_ATTEMPTS_EXCEEDED.
+        Returns 429 LOGIN_TEMPORARILY_LOCKED while the phone or device is locked (even with a
+        correct code) and 429 REGISTRATION_LIMITED when a new account would exceed the daily
+        caps (2 per device, 10 per IP); existing users are not affected by those caps.
       tags: [auth]
       security: []
       requestBody:

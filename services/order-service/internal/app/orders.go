@@ -56,6 +56,8 @@ type Service struct {
 	Now              func() time.Time
 	// StuckAfter: Processing longer than this counts as stuck (default 10m).
 	StuckAfter time.Duration
+	// Risk holds the fraud-control limits (zero values take the defaults).
+	Risk RiskLimits
 }
 
 func (s *Service) now() time.Time {
@@ -128,6 +130,12 @@ func (s *Service) create(ctx context.Context, in CreateInput) (domain.Order, boo
 			WithDetails(map[string]any{"detected_operator": op, "product_operator": q.Product.OperatorCode})
 	}
 
+	// Fraud controls before the quote is used up; repeated inside the
+	// storing transaction below, where they are authoritative.
+	if err := s.precheck(ctx, in.UserID, in.RecipientMSISDN, q.PayAmount); err != nil {
+		return domain.Order{}, false, s.riskRefusal(ctx, in.UserID, in.RecipientMSISDN, err)
+	}
+
 	consumed, err := s.Pricing.Consume(ctx, q.ID, id, in.UserID)
 	if err != nil {
 		return domain.Order{}, false, s.peerError(err, CodePricingUnavailable, "pricing")
@@ -164,7 +172,12 @@ func (s *Service) create(ctx context.Context, in CreateInput) (domain.Order, boo
 	if err != nil {
 		return domain.Order{}, false, err
 	}
-	if err := s.Repo.Create(ctx, o, h, []Event{ev}); err != nil {
+	guard := RiskGuard{Query: s.riskQuery(in.UserID, in.RecipientMSISDN), Limits: s.Risk, Amount: o.PayAmount}
+	if err := s.Repo.Create(ctx, o, h, []Event{ev}, guard); err != nil {
+		var re *riskError
+		if errors.As(err, &re) {
+			return domain.Order{}, false, s.riskRefusal(ctx, in.UserID, in.RecipientMSISDN, err)
+		}
 		if errors.Is(err, ErrDuplicate) {
 			// A concurrent request with the same key won the race.
 			prev, err := s.replay(ctx, id, in)
@@ -336,43 +349,48 @@ func (s *Service) Cancel(ctx context.Context, id uuid.UUID, owner *uuid.UUID, ac
 	return s.transition(ctx, id, owner, domain.Change{To: domain.StatusCancelled, Actor: actor, ActorID: actorID, Reason: reason}, nil)
 }
 
+// CancelByAdmin cancels before payment and writes the audit entry with it.
+func (s *Service) CancelByAdmin(ctx context.Context, id uuid.UUID, a Admin, reason string) (domain.Order, error) {
+	return s.transitionWith(ctx, id, nil, domain.Change{To: domain.StatusCancelled, Actor: domain.ActorAdmin, ActorID: a.ID, Reason: reason},
+		nil, s.auditStatus(ctx, a, "order.cancel", id, reason))
+}
+
 // Retry (admin): SupplierFailed → Processing. In M1.7 the OrderProcessing
 // step also re-sends the order to provider-engine.
-func (s *Service) Retry(ctx context.Context, id uuid.UUID, adminID, reason string) (domain.Order, error) {
-	return s.transition(ctx, id, nil, domain.Change{To: domain.StatusProcessing, Actor: domain.ActorAdmin, ActorID: adminID, Reason: reason},
+func (s *Service) Retry(ctx context.Context, id uuid.UUID, a Admin, reason string) (domain.Order, error) {
+	return s.transitionWith(ctx, id, nil, domain.Change{To: domain.StatusProcessing, Actor: domain.ActorAdmin, ActorID: a.ID, Reason: reason},
 		func(o domain.Order) ([]Event, error) {
 			ev, err := s.event(ctx, o, "OrderProcessing", map[string]any{
 				"order_id": o.ID, "order_no": o.OrderNo, "user_id": o.UserID,
 				"product_id": o.Product.ProductID, "recipient_msisdn": o.RecipientMSISDN,
 			})
 			return []Event{ev}, err
-		})
+		}, s.auditStatus(ctx, a, "order.retry", id, reason))
 }
 
-// Refund (admin): SupplierFailed → RefundPending and RefundRequested to payment-service.
-func (s *Service) Refund(ctx context.Context, id uuid.UUID, adminID, reason string) (domain.Order, error) {
-	return s.transition(ctx, id, nil, domain.Change{To: domain.StatusRefundPending, Actor: domain.ActorAdmin, ActorID: adminID, Reason: reason},
-		func(o domain.Order) ([]Event, error) {
-			if o.PaymentID == nil {
-				return nil, apperr.BusinessRule(CodeNoPayment, "order has no payment to refund")
-			}
-			ev, err := s.event(ctx, o, "RefundRequested", map[string]any{
-				"refund_ref": "refund-" + o.ID.String(), "order_id": o.ID, "payment_id": *o.PaymentID,
-				"user_id": o.UserID, "amount": o.PayAmount, "reason": reason, "actor": domain.ActorAdmin,
-			})
-			return []Event{ev}, err
-		})
+func (s *Service) auditStatus(ctx context.Context, a Admin, action string, id uuid.UUID, reason string) func(before, after domain.Order) SaveExtras {
+	return func(before, after domain.Order) SaveExtras {
+		return SaveExtras{Audit: s.audit(ctx, a, action, "order", id.String(), reason,
+			map[string]any{"status": before.Status, "version": before.Version},
+			map[string]any{"status": after.Status, "version": after.Version})}
+	}
+}
+
+func (s *Service) transition(ctx context.Context, id uuid.UUID, owner *uuid.UUID, c domain.Change,
+	evs func(o domain.Order) ([]Event, error)) (domain.Order, error) {
+	return s.transitionWith(ctx, id, owner, c, evs, nil)
 }
 
 // transition applies one status change with optimistic locking; on a
 // version conflict it re-reads and tries again (up to 3 times).
-func (s *Service) transition(ctx context.Context, id uuid.UUID, owner *uuid.UUID, c domain.Change,
-	evs func(o domain.Order) ([]Event, error)) (domain.Order, error) {
+func (s *Service) transitionWith(ctx context.Context, id uuid.UUID, owner *uuid.UUID, c domain.Change,
+	evs func(o domain.Order) ([]Event, error), extras func(before, after domain.Order) SaveExtras) (domain.Order, error) {
 	for range 3 {
 		o, err := s.Get(ctx, id, owner)
 		if err != nil {
 			return domain.Order{}, err
 		}
+		before := o
 		prev, from := o.Version, o.Status
 		h, err := o.Apply(c, s.now())
 		if err != nil {
@@ -390,7 +408,11 @@ func (s *Service) transition(ctx context.Context, id uuid.UUID, owner *uuid.UUID
 				return domain.Order{}, err
 			}
 		}
-		err = s.Repo.Save(ctx, o, prev, h, list)
+		var x SaveExtras
+		if extras != nil {
+			x = extras(before, o)
+		}
+		err = s.Repo.Save(ctx, o, prev, h, list, x)
 		if errors.Is(err, ErrVersionConflict) {
 			continue
 		}
@@ -418,7 +440,8 @@ func (s *Service) event(ctx context.Context, o domain.Order, typ string, payload
 
 // ---- expiry -----------------------------------------------------------------
 
-// ExpireUnpaid cancels orders left unpaid for domain.UnpaidTimeout.
+// ExpireUnpaid cancels orders left unpaid for domain.UnpaidTimeout, after
+// checking with payment-service that no money moved (see cancelUnpaid).
 func (s *Service) ExpireUnpaid(ctx context.Context) (int, error) {
 	ids, err := s.Repo.UnpaidBefore(ctx, s.now().Add(-domain.UnpaidTimeout), 100)
 	if err != nil {
@@ -426,15 +449,14 @@ func (s *Service) ExpireUnpaid(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, id := range ids {
-		_, err := s.Cancel(ctx, id, nil, domain.ActorSystem, "", "unpaid for 30 minutes")
+		done, err := s.cancelUnpaid(ctx, id)
 		if err != nil {
-			// Already moved on (e.g. paid meanwhile): not an error for the sweeper.
-			if apperr.From(err).Code != apperr.CodeInvalidTransition {
-				s.Log.ErrorContext(ctx, "expire order failed", "order_id", id, "error", err)
-			}
+			s.Log.ErrorContext(ctx, "expire order failed", "order_id", id, "error", err)
 			continue
 		}
-		n++
+		if done {
+			n++
+		}
 	}
 	return n, nil
 }

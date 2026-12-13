@@ -82,6 +82,28 @@ func (f *fakeLimiter) Allow(_ context.Context, subject string, limits ...ratelim
 	return ratelimit.Result{Allowed: true}, nil
 }
 
+type fakeLocks struct {
+	mu  sync.Mutex
+	m   map[string]time.Time
+	now func() time.Time
+}
+
+func (f *fakeLocks) Lock(_ context.Context, key string, ttl time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.m[key] = f.now().Add(ttl)
+	return nil
+}
+
+func (f *fakeLocks) LockedFor(_ context.Context, key string) (time.Duration, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d := f.m[key].Sub(f.now()); d > 0 {
+		return d, nil
+	}
+	return 0, nil
+}
+
 // ---- SMS / revocations / tokens ---------------------------------------------
 
 type fakeSMS struct {
@@ -378,4 +400,10 @@ func (t *txView) CreateAddress(_ context.Context, a domain.Address) error {
 func (t *txView) Enqueue(_ context.Context, rk string, e events.Envelope) error {
 	t.st.outbox = append(t.st.outbox, outboxRow{rk, e})
 	return nil
+}
+
+func (r *fakeRepo) userCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.st.users)
 }

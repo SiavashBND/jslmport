@@ -24,7 +24,7 @@ phone="+98912$(printf '%07d' $((RANDOM * 32768 + RANDOM)) | cut -c1-7)"
 # (5/hour, by spec) would trip on repeated runs. Reset only that counter in dev Redis.
 # The gateway also limits /auth/otp/* to 5 req/min per IP: wait ~1 min between runs.
 docker compose --env-file .env -f infrastructure/docker/docker-compose.yml exec -T redis \
-  sh -c 'redis-cli --no-auth-warning -a "$REDIS_PASSWORD" --scan --pattern "rl:otp-*:ip:*" | xargs -r redis-cli --no-auth-warning -a "$REDIS_PASSWORD" del' >/dev/null 2>&1 || true
+  sh -c 'redis-cli --no-auth-warning -a "$REDIS_PASSWORD" --scan --pattern "rl:*:ip:*" | xargs -r redis-cli --no-auth-warning -a "$REDIS_PASSWORD" del' >/dev/null 2>&1 || true
 
 # Temporary queue bound to identity.user_registered to observe the event.
 q="smoke.identity.$$"
@@ -45,7 +45,7 @@ otp=$(curl -fsS -G "$IDENTITY/internal/v1/dev/sms/last" --data-urlencode "phone=
 [ -n "$otp" ] && pass "code read from the mock SMS inbox" || fail "no code"
 
 login=$(curl -fsS -X POST "$GW/api/v1/auth/otp/verify" -H 'content-type: application/json' \
-  -d "{\"phone\":\"$phone\",\"code\":\"$otp\",\"device\":{\"device_id\":\"smoke\",\"platform\":\"web\"}}")
+  -d "{\"phone\":\"$phone\",\"code\":\"$otp\",\"device\":{\"device_id\":\"smoke-$RANDOM$RANDOM\",\"platform\":\"web\"}}")
 [ "$(json "['is_new_user']" <<<"$login")" = True ] && pass "verified; new user registered" || fail "verify: $login"
 access=$(json "['access_token']" <<<"$login")
 refresh=$(json "['refresh_token']" <<<"$login")
@@ -69,6 +69,30 @@ kid=$(curl -fsS "$GW/.well-known/jwks.json" | json "['keys'][0]['kid']")
 
 code=$(curl -s -o /dev/null -w '%{http_code}' -G "$GW/internal/v1/dev/sms/last" --data-urlencode "phone=$phone")
 [ "$code" = 404 ] && pass "dev SMS inbox not reachable through the gateway" || fail "inbox exposed: $code"
+
+# Negative test: ten wrong codes lock the phone and the device for 30 minutes;
+# even the right code is refused during the lock.
+redis() { $COMPOSE exec -T redis sh -c "redis-cli --no-auth-warning -a \"\$REDIS_PASSWORD\" $1" >/dev/null 2>&1; }
+phone2="+98912$(printf '%07d' $((RANDOM * 32768 + RANDOM)) | cut -c1-7)"
+dev2="smoke-lock-$RANDOM$RANDOM"
+wrong() {
+  for _ in 1 2 3 4 5; do
+    curl -s -o /dev/null -X POST "$IDENTITY/api/v1/auth/otp/verify" -H 'content-type: application/json' \
+      -d "{\"phone\":\"$phone2\",\"code\":\"000000\",\"device\":{\"device_id\":\"$dev2\",\"platform\":\"web\"}}"
+  done
+}
+for round in 1 2; do
+  redis "del rl:otp-1m:phone:$phone2 rl:otp-dev-1m:device:$dev2"
+  redis "--scan --pattern 'rl:otp-1m:ip:*' | xargs -r redis-cli --no-auth-warning -a \"\$REDIS_PASSWORD\" del"
+  curl -fsS -X POST "$IDENTITY/api/v1/auth/otp/request" -H 'content-type: application/json' \
+    -d "{\"phone\":\"$phone2\",\"device_id\":\"$dev2\"}" >/dev/null || fail "otp request round $round"
+  [ "$round" = 2 ] && otp2=$(curl -fsS -G "$IDENTITY/internal/v1/dev/sms/last" --data-urlencode "phone=$phone2" | json "['text']" | grep -oE '[0-9]{6}' | head -1)
+  wrong
+done
+body=$(curl -s -w ' %{http_code}' -X POST "$IDENTITY/api/v1/auth/otp/verify" -H 'content-type: application/json' \
+  -d "{\"phone\":\"$phone2\",\"code\":\"$otp2\",\"device\":{\"device_id\":\"$dev2\",\"platform\":\"web\"}}")
+[[ "$body" == *LOGIN_TEMPORARILY_LOCKED*429 ]] && pass "10 wrong codes: phone and device locked; correct code refused (429)" || fail "lockout: $body"
+redis "del lock:phone:$phone2 lock:device:$dev2"
 
 for _ in $(seq 1 20); do
   msgs=$(curl -fsS -u "$MQ_AUTH" -X POST -H 'content-type: application/json' \

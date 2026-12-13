@@ -137,6 +137,13 @@ tr.total td{font-weight:700;border-bottom:0;font-size:15px}
 </main>
 
 <script>
+// One stable id per browser install: login limits are counted per device.
+function deviceId() {
+  let id = localStorage.getItem("demo_device_id");
+  if (!id) { id = "web-" + crypto.randomUUID(); localStorage.setItem("demo_device_id", id); }
+  return id;
+}
+
 "use strict";
 const $ = (id) => document.getElementById(id);
 const fa = (s) => String(s).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
@@ -209,7 +216,7 @@ $("b-otp").onclick = () => busy($("b-otp"), async () => {
   error("e-phone");
   state.phone = normalizeIranPhone($("phone").value);
   try {
-    await api("POST", "/api/v1/auth/otp/request", { phone: state.phone });
+    await api("POST", "/api/v1/auth/otp/request", { phone: state.phone, device_id: deviceId() });
     $("phone-masked").textContent = state.phone.slice(0, 6) + "***" + state.phone.slice(-4);
     show("s-code"); $("code").focus();
   } catch (e) { error("e-phone", e.message); }
@@ -220,7 +227,7 @@ $("b-verify").onclick = () => busy($("b-verify"), async () => {
   error("e-code");
   try {
     const r = await api("POST", "/api/v1/auth/otp/verify",
-      { phone: state.phone, code: toLatin($("code").value.trim()), device: { device_id: "demo-web", platform: "web" } });
+      { phone: state.phone, code: toLatin($("code").value.trim()), device: { device_id: deviceId(), platform: "web" } });
     state.token = r.access_token;
     const masked = document.createElement("bdi");
     masked.dir = "ltr";
@@ -356,6 +363,7 @@ const RESULT = {
   succeeded: ["ok", "✓", "پرداخت تأیید شد", "بانک پرداخت را تأیید کرد (استعلام مستقیم سرور با بانک، نه از روی مرورگر)."],
   failed: ["bad", "✕", "پرداخت انجام نشد", "پرداخت رد یا لغو شد و مبلغی از حساب شما کم نشده است."],
   expired: ["bad", "⏱", "مهلت پرداخت تمام شد", "زمان پرداخت این سفارش گذشت؛ دوباره سفارش دهید."],
+  review: ["wait", "!", "پرداخت نیازمند بررسی است", "مبلغی که بانک گزارش داد با مبلغ سفارش برابر نیست؛ سفارش متوقف شد و همکاران ما بررسی می‌کنند. شارژی ارسال نمی‌شود و اگر مبلغی کم شده باشد برمی‌گردد."],
   pending: ["wait", "…", "در حال بررسی پرداخت", "نتیجه هنوز از بانک نرسیده؛ سیستم خودش چند دقیقه بعد از بانک استعلام می‌کند."],
 };
 

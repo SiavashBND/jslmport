@@ -37,6 +37,14 @@ type Config struct {
 	ExpiryInterval time.Duration
 	StuckAfter     time.Duration
 
+	// Fraud-control limits (ADR-0011).
+	UserDailyOrders      int
+	UserDailyAmountIRR   int64
+	RecipientDailyOrders int
+	RecipientDailyUsers  int
+	BurstOrders          int
+	BurstWindow          time.Duration
+
 	JWKSURL     string
 	JWTIssuer   string
 	JWTAudience string
@@ -69,6 +77,13 @@ func Load() (Config, error) {
 		ExpiryInterval: env.Duration("EXPIRY_INTERVAL", time.Minute),
 		StuckAfter:     env.Duration("STUCK_AFTER", 10*time.Minute),
 
+		UserDailyOrders:      env.Int("RISK_USER_DAILY_ORDERS", 10),
+		UserDailyAmountIRR:   int64(env.Int("RISK_USER_DAILY_AMOUNT_IRR", 50_000_000)),
+		RecipientDailyOrders: env.Int("RISK_RECIPIENT_DAILY_ORDERS", 5),
+		RecipientDailyUsers:  env.Int("RISK_RECIPIENT_DAILY_USERS", 3),
+		BurstOrders:          env.Int("RISK_BURST_ORDERS", 3),
+		BurstWindow:          env.Duration("RISK_BURST_WINDOW", 5*time.Minute),
+
 		JWKSURL:     env.String("JWKS_URL", "http://identity-service:8101/.well-known/jwks.json"),
 		JWTIssuer:   env.String("JWT_ISSUER", "platform-identity"),
 		JWTAudience: env.String("JWT_AUDIENCE", "platform"),
@@ -76,6 +91,10 @@ func Load() (Config, error) {
 	var errs []error
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
+	}
+	if c.UserDailyOrders < 1 || c.UserDailyAmountIRR < 1 || c.RecipientDailyOrders < 1 || c.RecipientDailyUsers < 1 ||
+		c.BurstOrders < 1 || c.BurstWindow < time.Minute {
+		errs = append(errs, errors.New("RISK_* limits must be positive (burst window >= 1m)"))
 	}
 	if c.RabbitURL == "" {
 		errs = append(errs, errors.New("RABBITMQ_URL is required"))

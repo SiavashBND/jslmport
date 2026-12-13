@@ -13,6 +13,7 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -526,7 +528,8 @@ func TestPayFailsOrIsNotTrusted(t *testing.T) {
 		t.Fatalf("browser claim decided the payment: %v", p)
 	}
 
-	// The bank captured a different amount: verify fails.
+	// The bank captured a different amount: held for review, never "failed"
+	// (the money may have been taken) and never "paid".
 	_, id2, redirect2 := e.newIntent()
 	auth2 := redirect2[strings.LastIndex(redirect2, "/")+1:]
 	if _, err := e.pool.Exec(context.Background(), `UPDATE mockgw.sessions SET amount = amount - 10 WHERE authority = $1`, auth2); err != nil {
@@ -534,7 +537,7 @@ func TestPayFailsOrIsNotTrusted(t *testing.T) {
 	}
 	res := e.act(redirect2, "pay")
 	e.do("GET", res.hdr.Get("Location"), "", nil)
-	if p := e.payment(id2); p["status"] != "failed" || p["failure_reason"] != "verify_failed" {
+	if p := e.payment(id2); p["status"] != "needs_review" || p["review_reason"] != "amount_mismatch" || len(e.events(id2)) != 0 {
 		t.Fatalf("amount mismatch: %v", p)
 	}
 
@@ -732,5 +735,146 @@ func TestRefunds(t *testing.T) {
 	}
 	if r := refund("r4", 1); r.code != 422 {
 		t.Fatalf("refund beyond total: %d", r.code)
+	}
+}
+
+// ---- attack tests (fraud controls, ADR-0011) --------------------------------
+
+// payAt pays the session at the bank and returns the signed callback URL.
+func (e *env) payAt(redirect string) string {
+	e.t.Helper()
+	res := e.act(redirect, "pay")
+	if res.code != 303 {
+		e.t.Fatalf("pay: %d %s", res.code, res.raw)
+	}
+	return res.hdr.Get("Location")
+}
+
+func (e *env) exec(sql string, args ...any) {
+	e.t.Helper()
+	if _, err := e.pool.Exec(context.Background(), sql, args...); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// The bank captured another amount than the locked price: the payment is
+// neither succeeded nor failed, no event leaves the service, nothing can be
+// refunded or settled automatically, and the app is told it is under review.
+func TestAttackAmountTampered(t *testing.T) {
+	e := setup(t)
+	_, id, redirect := e.newIntent()
+	callback := e.payAt(redirect)
+	e.exec(`UPDATE mockgw.sessions SET amount = amount - 100000
+		WHERE authority = (SELECT authority FROM payment_intents WHERE id = $1)`, id)
+
+	cb := e.do("GET", callback, "", nil)
+	if cb.code != 302 || query(t, cb.hdr.Get("Location")).Get("payment_status") != "review" {
+		t.Fatalf("callback: %d %s", cb.code, cb.hdr.Get("Location"))
+	}
+	p := e.payment(id)
+	paid, _ := p["paid_amount"].(map[string]any)
+	if p["status"] != "needs_review" || p["review_reason"] != "amount_mismatch" || paid == nil || paid["amount"] != float64(payAmount-100000) {
+		t.Fatalf("payment: %v", p)
+	}
+	if evs := e.events(id); len(evs) != 0 {
+		t.Fatalf("a held payment must not emit events: %+v", evs)
+	}
+	// Not refundable, not re-verified, not changed by a repeated callback.
+	r := e.json("POST", "/internal/v1/payments/"+id+"/refund", e.token("admin", auth.TypeService, "payments:refund"),
+		map[string]any{"amount": map[string]any{"amount": 1000, "currency": "IRR"}, "reason": "x"}, key("r-"+id))
+	if r.code != 422 {
+		t.Fatalf("refund of a held payment: %d %v", r.code, r.body)
+	}
+	e.advance(time.Hour)
+	if _, err := e.svc.VerifyPending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.do("GET", callback, "", nil)
+	if p := e.payment(id); p["status"] != "needs_review" || len(e.events(id)) != 0 {
+		t.Fatalf("held payment changed: %v", p)
+	}
+}
+
+// A paid bank receipt cannot settle a second order.
+func TestAttackReceiptReplayedForAnotherOrder(t *testing.T) {
+	e := setup(t)
+	_, idA, redirectA := e.newIntent()
+	if cb := e.do("GET", e.payAt(redirectA), "", nil); cb.code != 302 {
+		t.Fatalf("A: %d", cb.code)
+	}
+	refA := e.payment(idA)["gateway_reference"].(string)
+
+	_, idB, redirectB := e.newIntent()
+	callbackB := e.payAt(redirectB)
+	e.exec(`UPDATE mockgw.sessions SET reference = $2
+		WHERE authority = (SELECT authority FROM payment_intents WHERE id = $1)`, idB, refA)
+	if cb := e.do("GET", callbackB, "", nil); cb.code != 302 || query(t, cb.hdr.Get("Location")).Get("payment_status") != "review" {
+		t.Fatalf("B callback: %d %s", cb.code, cb.hdr.Get("Location"))
+	}
+	if p := e.payment(idB); p["status"] != "needs_review" || p["review_reason"] != "reference_reused" || p["gateway_reference"] != nil {
+		t.Fatalf("B: %v", p)
+	}
+	if len(e.events(idB)) != 0 || e.payment(idA)["status"] != "succeeded" || len(e.events(idA)) != 1 {
+		t.Fatal("A or B events changed")
+	}
+}
+
+// Twenty copies of the same callback at once: one verified payment, one event.
+func TestAttackConcurrentCallbacks(t *testing.T) {
+	e := setup(t)
+	_, id, redirect := e.newIntent()
+	callback := e.payAt(redirect)
+	var wg sync.WaitGroup
+	codes := make([]int, 20)
+	for i := range codes {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			codes[i] = e.do("GET", callback, "", nil).code
+		}(i)
+	}
+	wg.Wait()
+	for i, c := range codes {
+		if c != 302 {
+			t.Fatalf("callback %d: %d", i, c)
+		}
+	}
+	evs := e.events(id)
+	if len(evs) != 1 || evs[0].Type != "PaymentSucceeded" || e.payment(id)["status"] != "succeeded" {
+		t.Fatalf("events after concurrent callbacks: %+v", evs)
+	}
+}
+
+// Ten simultaneous requests to pay one order, each with its own key: one
+// payment exists for the order.
+func TestAttackConcurrentIntentsForOneOrder(t *testing.T) {
+	e := setup(t)
+	order, user := uuid.New(), uuid.New()
+	var wg sync.WaitGroup
+	ids := make([]string, 10)
+	for i := range ids {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			r := e.json("POST", "/internal/v1/payments/intents", e.svcTok, intentBody(order, user), key(fmt.Sprintf("c-%d", i)))
+			if r.code == 200 || r.code == 201 {
+				ids[i], _ = r.body["id"].(string)
+			}
+		}(i)
+	}
+	wg.Wait()
+	for i, id := range ids {
+		if id == "" || id != ids[0] {
+			t.Fatalf("request %d got %q, first %q", i, id, ids[0])
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM payment_intents WHERE order_id = $1`, order); n != 1 {
+		t.Fatalf("intents for one order: %d", n)
+	}
+	// The same order with another amount is refused, not a second payment.
+	body := intentBody(order, user)
+	body["amount"] = map[string]any{"amount": payAmount + 1000, "currency": "IRR"}
+	if r := e.json("POST", "/internal/v1/payments/intents", e.svcTok, body, key("c-other")); r.code != 409 {
+		t.Fatalf("other amount for the same order: %d %v", r.code, r.body)
 	}
 }

@@ -25,16 +25,21 @@ var _ app.Repository = (*Repo)(nil)
 
 const intentCols = `id, order_id, user_id, amount, currency, refunded_amount, gateway, status, authority,
 	redirect_url, return_url, gateway_reference, failure_reason, gateway_message, correlation_id, version,
-	expires_at, created_at, updated_at, verified_at`
+	expires_at, created_at, updated_at, verified_at, review_reason, paid_amount`
 
 func scanIntent(row pgx.Row) (domain.Intent, error) {
 	var in domain.Intent
 	var status string
-	var reason *string
+	var reason, review *string
 	err := row.Scan(&in.ID, &in.OrderID, &in.UserID, &in.Amount.Amount, &in.Amount.Currency, &in.RefundedAmount,
 		&in.Gateway, &status, &in.Authority, &in.RedirectURL, &in.ReturnURL, &in.GatewayReference, &reason,
-		&in.GatewayMessage, &in.CorrelationID, &in.Version, &in.ExpiresAt, &in.CreatedAt, &in.UpdatedAt, &in.VerifiedAt)
+		&in.GatewayMessage, &in.CorrelationID, &in.Version, &in.ExpiresAt, &in.CreatedAt, &in.UpdatedAt, &in.VerifiedAt,
+		&review, &in.PaidAmount)
 	in.Status = domain.Status(status)
+	if review != nil {
+		rr := domain.ReviewReason(*review)
+		in.ReviewReason = &rr
+	}
 	if reason != nil {
 		fr := domain.FailureReason(*reason)
 		in.FailureReason = &fr
@@ -50,12 +55,21 @@ func reasonText(r *domain.FailureReason) *string {
 	return &s
 }
 
+func reviewText(r *domain.ReviewReason) *string {
+	if r == nil {
+		return nil
+	}
+	s := string(*r)
+	return &s
+}
+
 func (r *Repo) CreateIntent(ctx context.Context, in domain.Intent) error {
 	_, err := r.pool.Exec(ctx, `INSERT INTO payment_intents (`+intentCols+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
 		in.ID, in.OrderID, in.UserID, in.Amount.Amount, in.Amount.Currency, in.RefundedAmount, in.Gateway,
 		string(in.Status), in.Authority, in.RedirectURL, in.ReturnURL, in.GatewayReference, reasonText(in.FailureReason),
-		in.GatewayMessage, in.CorrelationID, in.Version, in.ExpiresAt, in.CreatedAt, in.UpdatedAt, in.VerifiedAt)
+		in.GatewayMessage, in.CorrelationID, in.Version, in.ExpiresAt, in.CreatedAt, in.UpdatedAt, in.VerifiedAt,
+		reviewText(in.ReviewReason), in.PaidAmount)
 	if pgxutil.IsUniqueViolation(err) {
 		return app.ErrDuplicate
 	}
@@ -88,10 +102,15 @@ func (r *Repo) GetIntentByAuthority(ctx context.Context, gateway, authority stri
 func saveIntent(ctx context.Context, tx pgx.Tx, in domain.Intent, prevVersion int) error {
 	tag, err := tx.Exec(ctx, `UPDATE payment_intents SET status = $3, authority = $4, redirect_url = $5,
 		gateway_reference = $6, failure_reason = $7, gateway_message = $8, refunded_amount = $9,
-		version = $10, updated_at = $11, verified_at = $12
+		version = $10, updated_at = $11, verified_at = $12, review_reason = $13, paid_amount = $14
 		WHERE id = $1 AND version = $2`,
 		in.ID, prevVersion, string(in.Status), in.Authority, in.RedirectURL, in.GatewayReference,
-		reasonText(in.FailureReason), in.GatewayMessage, in.RefundedAmount, in.Version, in.UpdatedAt, in.VerifiedAt)
+		reasonText(in.FailureReason), in.GatewayMessage, in.RefundedAmount, in.Version, in.UpdatedAt, in.VerifiedAt,
+		reviewText(in.ReviewReason), in.PaidAmount)
+	if pgxutil.IsUniqueViolation(err) {
+		// The bank reference already settled another payment: never accept it twice.
+		return app.ErrReferenceReused
+	}
 	if err != nil {
 		return err
 	}

@@ -46,6 +46,9 @@ var (
 		Name: "payment_gateway_request_duration_seconds", Help: "Calls to payment gateways.",
 		Buckets: []float64{.05, .1, .25, .5, 1, 2, 4, 8},
 	}, []string{"gateway", "operation", "outcome"})
+	paymentsHeld = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "payments_held_for_review_total", Help: "Payments the bank reported with a wrong or unconfirmed amount.",
+	}, []string{"gateway", "reason"})
 	callbacksTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "payment_callbacks_total", Help: "Gateway callbacks by result.",
 	}, []string{"gateway", "result"})
@@ -350,6 +353,15 @@ func (s *Service) settle(ctx context.Context, gw Gateway, in domain.Intent) (dom
 	}
 	switch res.Outcome {
 	case VerifyPaid:
+		// The paid amount must equal the locked amount exactly; anything else
+		// stops the order for a person to look at. It is never "paid".
+		if res.PaidAmount == nil || res.PaidAmount.Currency != in.Amount.Currency {
+			return s.hold(ctx, in, domain.ReviewAmountNotConfirmed, res, nil)
+		}
+		if res.PaidAmount.Amount != in.Amount.Amount {
+			paid := res.PaidAmount.Amount
+			return s.hold(ctx, in, domain.ReviewAmountMismatch, res, &paid)
+		}
 		return s.close(ctx, in, func(n *domain.Intent) error { return n.Succeed(res.Reference, s.now()) }, true)
 	case VerifyNotPaid:
 		reason := res.Reason
@@ -365,6 +377,26 @@ func (s *Service) settle(ctx context.Context, gw Gateway, in domain.Intent) (dom
 	default:
 		return in, fmt.Errorf("gateway %s: unknown verify outcome %q", gw.Code(), res.Outcome)
 	}
+}
+
+// hold parks the payment for review, with an error-level log and a metric
+// that pages (PaymentHeldForReview alert).
+func (s *Service) hold(ctx context.Context, in domain.Intent, reason domain.ReviewReason, res VerifyRes, paid *int64) (domain.Intent, error) {
+	out, err := s.close(ctx, in, func(n *domain.Intent) error {
+		return n.Hold(reason, res.Reference, paid, res.Message, s.now())
+	}, false)
+	if err != nil {
+		return out, err
+	}
+	if out.Status == domain.StatusNeedsReview {
+		paymentsHeld.WithLabelValues(in.Gateway, string(reason)).Inc()
+		attrs := []any{"payment_id", in.ID, "order_id", in.OrderID, "reason", reason, "expected", in.Amount.Amount}
+		if paid != nil {
+			attrs = append(attrs, "reported_paid", *paid)
+		}
+		s.Log.ErrorContext(ctx, "payment held for review: the bank's amount does not match the locked price", attrs...)
+	}
+	return out, nil
 }
 
 // close applies change to the intent and saves it with its event (when
@@ -385,6 +417,16 @@ func (s *Service) close(ctx context.Context, in domain.Intent, change func(*doma
 		evs = []Event{ev}
 	}
 	if err := s.Repo.SaveIntent(ctx, in, prev, evs); err != nil {
+		if errors.Is(err, ErrReferenceReused) && in.Status == domain.StatusSucceeded {
+			// The gateway answered "paid" with a receipt that already paid for
+			// another order: hold this one for a person instead.
+			s.Log.ErrorContext(ctx, "bank reference reused across payments", "payment_id", in.ID)
+			orig := in
+			orig.Status, orig.Version, orig.GatewayReference, orig.VerifiedAt = domain.StatusRedirected, prev, nil, nil
+			return s.close(ctx, orig, func(n *domain.Intent) error {
+				return n.Hold(domain.ReviewReferenceReused, "", nil, "gateway reference already used by another payment", s.now())
+			}, false)
+		}
 		if errors.Is(err, ErrVersionConflict) {
 			cur, gerr := s.Repo.GetIntent(ctx, in.ID)
 			if gerr != nil || cur == nil {

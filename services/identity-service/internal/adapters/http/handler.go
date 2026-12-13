@@ -120,13 +120,14 @@ func toAddress(a domain.Address) addressDTO {
 
 func (h *Handler) requestOTP(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Phone string `json:"phone"`
+		Phone    string `json:"phone"`
+		DeviceID string `json:"device_id"`
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		apperr.Write(w, r, err)
 		return
 	}
-	sent, err := h.Auth.RequestOTP(r.Context(), in.Phone, httpx.ClientIP(r))
+	sent, err := h.Auth.RequestOTP(r.Context(), in.Phone, httpx.ClientIP(r), in.DeviceID)
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -151,11 +152,11 @@ func (h *Handler) verifyOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.Auth.VerifyOTP(r.Context(), app.VerifyInput{
-		Phone: in.Phone, Code: in.Code,
+		Phone: in.Phone, Code: in.Code, ClientIP: httpx.ClientIP(r),
 		Device: domain.DeviceInput{DeviceID: in.Device.DeviceID, Name: in.Device.Name, Platform: in.Device.Platform},
 	})
 	if err != nil {
-		apperr.Write(w, r, err)
+		writeErr(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -335,7 +336,7 @@ func (h *Handler) devLastSMS(w http.ResponseWriter, r *http.Request) {
 
 // writeErr adds Retry-After for rate-limit errors.
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
-	if e := apperr.From(err); e.Code == apperr.CodeRateLimited {
+	if e := apperr.From(err); e.Status == http.StatusTooManyRequests {
 		if s, ok := e.Details["retry_after"].(int); ok {
 			w.Header().Set("Retry-After", itoa(s))
 		}

@@ -137,7 +137,7 @@ paths:
         callback's own claim (OK/NOK) never decides it. A repeated callback has no
         second effect. The response only sends the browser back to the app's
         return_url with payment_id, order_id and payment_status
-        (succeeded | failed | expired | pending), which is for display only.
+        (succeeded | failed | expired | review | pending), which is for display only.
       tags: [payments]
       security: []
       requestBody:
@@ -264,16 +264,19 @@ components:
     PaymentStatus:
       type: string
       description: |
-        created → redirected → succeeded | failed | expired; succeeded →
+        created → redirected → succeeded | failed | expired | needs_review; succeeded →
         partially_refunded → refunded. created means the gateway session is not
-        open yet (opening it is retried on the next create call).
-      enum: [created, redirected, succeeded, failed, expired, partially_refunded, refunded]
+        open yet (opening it is retried on the next create call). needs_review: the
+        bank reported a payment whose amount differs from the locked amount, did not
+        confirm the amount, or sent a receipt that already paid another order. It is
+        neither paid nor failed until a person resolves it (no event is emitted).
+      enum: [created, redirected, succeeded, failed, expired, partially_refunded, refunded, needs_review]
     FailureReason:
       type: string
       enum: [cancelled_by_user, declined, verify_failed, expired, gateway_error]
     PaymentIntent:
       type: object
-      required: [id, order_id, user_id, amount, refunded_amount, gateway, status, redirect_url, gateway_reference, failure_reason, expires_at, created_at, verified_at]
+      required: [id, order_id, user_id, amount, refunded_amount, gateway, status, redirect_url, gateway_reference, failure_reason, review_reason, paid_amount, expires_at, created_at, verified_at]
       properties:
         id: { $ref: './components/common.yaml#/components/schemas/UUID' }
         order_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
@@ -289,6 +292,12 @@ components:
         gateway_reference: { type: [string, 'null'], description: The bank's tracking number after a successful verify. }
         failure_reason:
           oneOf: [{ $ref: '#/components/schemas/FailureReason' }, { type: 'null' }]
+        review_reason:
+          description: Why the payment is held (only with status needs_review).
+          oneOf: [{ type: string, enum: [amount_mismatch, amount_not_confirmed, reference_reused] }, { type: 'null' }]
+        paid_amount:
+          description: What the bank reported as captured, when it differs or is held.
+          oneOf: [{ $ref: './components/common.yaml#/components/schemas/Money' }, { type: 'null' }]
         expires_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
         created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
         verified_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }

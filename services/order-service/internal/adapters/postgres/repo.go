@@ -52,7 +52,7 @@ func (r *Repo) NextOrderSeq(ctx context.Context) (int64, error) {
 	return n, err
 }
 
-func (r *Repo) Create(ctx context.Context, o domain.Order, h domain.StatusChange, evs []app.Event) error {
+func (r *Repo) Create(ctx context.Context, o domain.Order, h domain.StatusChange, evs []app.Event, guard app.RiskGuard) error {
 	product, err := json.Marshal(o.Product)
 	if err != nil {
 		return err
@@ -62,6 +62,20 @@ func (r *Repo) Create(ctx context.Context, o domain.Order, h domain.StatusChange
 		return err
 	}
 	err = pgxutil.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		// Serialise orders of one user and of one recipient number, then
+		// judge the limits on committed data: parallel requests cannot pass
+		// a cap together. Users are always locked before numbers (no deadlock).
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('order-user:' || $1::text, 0)),
+			pg_advisory_xact_lock(hashtextextended('order-msisdn:' || $2::text, 0))`, o.UserID, o.RecipientMSISDN); err != nil {
+			return err
+		}
+		st, err := riskStats(ctx, tx, guard.Query)
+		if err != nil {
+			return err
+		}
+		if err := guard.Check(st); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO orders (`+orderCols+`)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 			o.ID, o.OrderNo, o.UserID, string(o.Status), product, price, o.RecipientMSISDN,
@@ -106,7 +120,7 @@ func (r *Repo) Get(ctx context.Context, id uuid.UUID) (*domain.Order, error) {
 	return &o, nil
 }
 
-func (r *Repo) Save(ctx context.Context, o domain.Order, prevVersion int, h domain.StatusChange, evs []app.Event) error {
+func (r *Repo) Save(ctx context.Context, o domain.Order, prevVersion int, h domain.StatusChange, evs []app.Event, x app.SaveExtras) error {
 	return pgxutil.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE orders SET status = $3, payment_id = $4, provider_request_id = $5,
 			failure_reason = $6, version = $7, updated_at = $8
@@ -117,6 +131,16 @@ func (r *Repo) Save(ctx context.Context, o domain.Order, prevVersion int, h doma
 		}
 		if tag.RowsAffected() == 0 {
 			return app.ErrVersionConflict
+		}
+		if x.Approval != nil {
+			if err := decideApproval(ctx, tx, *x.Approval); err != nil {
+				return err
+			}
+		}
+		if x.Audit != nil {
+			if err := appendAudit(ctx, tx, x.Audit); err != nil {
+				return err
+			}
 		}
 		return writeHistoryAndEvents(ctx, tx, h, evs)
 	})

@@ -38,8 +38,9 @@ func newHarness() *harness {
 			OTPPepper: []byte("pepper"), OTPLimits: DefaultOTPLimits(), AccessTTL: 15 * time.Minute, RefreshTTL: 30 * 24 * time.Hour,
 		},
 		Repo: h.repo, OTP: &fakeOTP{m: map[string]*otpEntry{}, now: now}, Limiter: &fakeLimiter{hits: map[string][]time.Time{}, now: now},
-		SMS: h.sms, Tokens: fakeTokens{}, Revoked: h.rev, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: now,
+		SMS: h.sms, Tokens: fakeTokens{}, Revoked: h.rev, Locks: &fakeLocks{m: map[string]time.Time{}, now: now}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: now,
 	}
+	h.svc.Cfg.DefaultAbuseConfig()
 	h.users = &UserService{Repo: h.repo, Now: now}
 	return h
 }
@@ -58,7 +59,7 @@ func code(err error) string {
 
 func (h *harness) login(t *testing.T, phone string) LoginResult {
 	t.Helper()
-	if _, err := h.svc.RequestOTP(context.Background(), phone, "1.1.1.1"); err != nil {
+	if _, err := h.svc.RequestOTP(context.Background(), phone, "1.1.1.1", ""); err != nil {
 		t.Fatal(err)
 	}
 	p, _ := domain.NormalizePhone(phone, []string{"IR", "AF"})
@@ -104,16 +105,16 @@ func TestOTPRules(t *testing.T) {
 	ctx := context.Background()
 	phone := "+989121234567"
 
-	if _, err := h.svc.RequestOTP(ctx, "123", "ip"); code(err) != "VALIDATION_ERROR" {
+	if _, err := h.svc.RequestOTP(ctx, "123", "ip", ""); code(err) != "VALIDATION_ERROR" {
 		t.Fatalf("invalid phone: %v", err)
 	}
 	h.svc.Cfg.AllowedCountries = []string{"IR"}
-	if _, err := h.svc.RequestOTP(ctx, "+93791234567", "ip"); code(err) != "COUNTRY_NOT_SUPPORTED" {
+	if _, err := h.svc.RequestOTP(ctx, "+93791234567", "ip", ""); code(err) != "COUNTRY_NOT_SUPPORTED" {
 		t.Fatalf("country: %v", err)
 	}
 	h.svc.Cfg.AllowedCountries = []string{"IR", "AF"}
 
-	sent, err := h.svc.RequestOTP(ctx, phone, "ip")
+	sent, err := h.svc.RequestOTP(ctx, phone, "ip", "")
 	if err != nil || sent.ExpiresIn != 2*time.Minute || sent.ResendAfter != time.Minute {
 		t.Fatalf("%+v %v", sent, err)
 	}
@@ -121,12 +122,12 @@ func TestOTPRules(t *testing.T) {
 		t.Fatal("sms text")
 	}
 	// Resend within 60s is rate limited (per phone)...
-	_, err = h.svc.RequestOTP(ctx, phone, "other-ip")
+	_, err = h.svc.RequestOTP(ctx, phone, "other-ip", "")
 	if code(err) != "RATE_LIMITED" {
 		t.Fatalf("resend: %v", err)
 	}
 	// ...and per IP.
-	if _, err := h.svc.RequestOTP(ctx, "+989121111111", "ip"); code(err) != "RATE_LIMITED" {
+	if _, err := h.svc.RequestOTP(ctx, "+989121111111", "ip", ""); code(err) != "RATE_LIMITED" {
 		t.Fatalf("ip limit: %v", err)
 	}
 
@@ -158,7 +159,7 @@ func TestOTPRules(t *testing.T) {
 
 	// New code after the cooldown; expires after 2 minutes.
 	h.advance(61 * time.Second)
-	if _, err := h.svc.RequestOTP(ctx, phone, "ip2"); err != nil {
+	if _, err := h.svc.RequestOTP(ctx, phone, "ip2", ""); err != nil {
 		t.Fatal(err)
 	}
 	h.advance(121 * time.Second)
@@ -168,7 +169,7 @@ func TestOTPRules(t *testing.T) {
 
 	// Single use.
 	h.advance(time.Minute)
-	if _, err := h.svc.RequestOTP(ctx, phone, "ip3"); err != nil {
+	if _, err := h.svc.RequestOTP(ctx, phone, "ip3", ""); err != nil {
 		t.Fatal(err)
 	}
 	c := h.sms.code(phone)
@@ -182,12 +183,12 @@ func TestOTPRules(t *testing.T) {
 	// 5 per hour per phone.
 	for i := 0; i < 2; i++ {
 		h.advance(61 * time.Second)
-		if _, err := h.svc.RequestOTP(ctx, phone, uuid.NewString()); err != nil {
+		if _, err := h.svc.RequestOTP(ctx, phone, uuid.NewString(), ""); err != nil {
 			t.Fatalf("request %d: %v", i, err)
 		}
 	}
 	h.advance(61 * time.Second)
-	if _, err := h.svc.RequestOTP(ctx, phone, "fresh-ip"); code(err) != "RATE_LIMITED" {
+	if _, err := h.svc.RequestOTP(ctx, phone, "fresh-ip", ""); code(err) != "RATE_LIMITED" {
 		t.Fatalf("6th request within the hour: %v", err)
 	}
 }
@@ -195,7 +196,7 @@ func TestOTPRules(t *testing.T) {
 func TestSMSFailure(t *testing.T) {
 	h := newHarness()
 	h.sms.fail = true
-	if _, err := h.svc.RequestOTP(context.Background(), "+989121234567", "ip"); code(err) != "SERVICE_UNAVAILABLE" {
+	if _, err := h.svc.RequestOTP(context.Background(), "+989121234567", "ip", ""); code(err) != "SERVICE_UNAVAILABLE" {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -211,7 +212,7 @@ func TestBlockedUser(t *testing.T) {
 		t.Fatalf("refresh: %v", err)
 	}
 	h.advance(2 * time.Minute)
-	_, _ = h.svc.RequestOTP(context.Background(), "+989121234567", "ip")
+	_, _ = h.svc.RequestOTP(context.Background(), "+989121234567", "ip", "")
 	_, err := h.svc.VerifyOTP(context.Background(), VerifyInput{Phone: "+989121234567", Code: h.sms.code("+989121234567"), Device: dev})
 	if code(err) != "USER_BLOCKED" {
 		t.Fatalf("login: %v", err)
@@ -308,5 +309,129 @@ func TestProfileAndAddresses(t *testing.T) {
 	roles, perms, _ := h.users.Permissions(ctx, u.ID)
 	if len(roles) != 1 || roles[0] != "customer" || len(perms) == 0 {
 		t.Fatal(roles, perms)
+	}
+}
+
+// ---- abuse protection (negative tests) --------------------------------------
+
+func TestAbuseDeviceOTPLimit(t *testing.T) {
+	h := newHarness()
+	ctx := context.Background()
+	if _, err := h.svc.RequestOTP(ctx, "+989121000001", "ip-a", "dev-x"); err != nil {
+		t.Fatal(err)
+	}
+	// Another number, another IP, same device: refused.
+	_, err := h.svc.RequestOTP(ctx, "+989121000002", "ip-b", "dev-x")
+	if code(err) != "RATE_LIMITED" {
+		t.Fatalf("same device within a minute: %v", err)
+	}
+	// Ten numbers over a day from one device: the eleventh is refused.
+	for i := 0; i < 9; i++ {
+		h.advance(10 * time.Minute)
+		if _, err := h.svc.RequestOTP(ctx, "+98912200000"+string(rune('0'+i)), "ip-"+string(rune('a'+i)), "dev-y"); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		if i == 4 {
+			h.advance(time.Hour)
+		}
+	}
+	h.advance(10 * time.Minute)
+	_, _ = h.svc.RequestOTP(ctx, "+989123000001", "ip-z", "dev-y")
+	h.advance(10 * time.Minute)
+	if _, err := h.svc.RequestOTP(ctx, "+989123000002", "ip-zz", "dev-y"); code(err) != "RATE_LIMITED" {
+		t.Fatalf("daily device limit: %v", err)
+	}
+}
+
+func TestAbuseLockoutAfterWrongCodes(t *testing.T) {
+	h := newHarness()
+	ctx := context.Background()
+	phone := "+989121234567"
+	wrong := func(n int) error {
+		var last error
+		for i := 0; i < n; i++ {
+			_, last = h.svc.VerifyOTP(ctx, VerifyInput{Phone: phone, Code: "000000", Device: dev})
+		}
+		return last
+	}
+	if _, err := h.svc.RequestOTP(ctx, phone, "ip", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := wrong(5); code(err) != "OTP_ATTEMPTS_EXCEEDED" {
+		t.Fatalf("5th wrong: %v", err)
+	}
+	h.advance(2 * time.Minute)
+	if _, err := h.svc.RequestOTP(ctx, phone, "ip", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := wrong(4); code(err) != "OTP_INVALID" {
+		t.Fatalf("9th wrong: %v", err)
+	}
+	// 10th wrong code in an hour: phone and device locked.
+	_ = wrong(1)
+	p, _ := domain.NormalizePhone(phone, []string{"IR"})
+	right := h.sms.code(p.E164)
+	if _, err := h.svc.VerifyOTP(ctx, VerifyInput{Phone: phone, Code: right, Device: dev}); code(err) != "LOGIN_TEMPORARILY_LOCKED" {
+		t.Fatalf("correct code during lock must be refused: %v", err)
+	}
+	if _, err := h.svc.RequestOTP(ctx, phone, "other-ip", "other-dev"); code(err) != "LOGIN_TEMPORARILY_LOCKED" {
+		t.Fatalf("new code during lock: %v", err)
+	}
+	// The device is locked too, for any other number.
+	if _, err := h.svc.RequestOTP(ctx, "+989129999999", "ip-2", dev.DeviceID); code(err) != "LOGIN_TEMPORARILY_LOCKED" {
+		t.Fatalf("device lock: %v", err)
+	}
+	h.advance(31 * time.Minute)
+	h.login(t, phone)
+}
+
+func TestAbuseMassRegistration(t *testing.T) {
+	h := newHarness()
+	ctx := context.Background()
+	reg := func(phone, ip string) error {
+		if _, err := h.svc.RequestOTP(ctx, phone, ip, ""); err != nil {
+			return err
+		}
+		p, _ := domain.NormalizePhone(phone, []string{"IR"})
+		_, err := h.svc.VerifyOTP(ctx, VerifyInput{Phone: phone, Code: h.sms.code(p.E164), Device: dev, ClientIP: ip})
+		return err
+	}
+	if err := reg("+989121000001", "1.1.1.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg("+989121000002", "1.1.1.2"); err != nil {
+		t.Fatal(err)
+	}
+	// Third new account from the same device in a day: refused.
+	if err := reg("+989121000003", "1.1.1.3"); code(err) != "REGISTRATION_LIMITED" {
+		t.Fatalf("third account on one device: %v", err)
+	}
+	if h.repo.userCount() != 2 {
+		t.Fatalf("users created: %d", h.repo.userCount())
+	}
+	// An existing user still logs in on that device.
+	h.advance(2 * time.Minute)
+	if err := reg("+989121000001", "1.1.1.1"); err != nil {
+		t.Fatalf("existing user blocked: %v", err)
+	}
+	// Ten new accounts per IP per day, across devices.
+	h2 := newHarness()
+	for i := 0; i < 11; i++ {
+		d := domain.DeviceInput{DeviceID: "d" + string(rune('a'+i)), Name: "x", Platform: "android"}
+		phone := "+98912300000" + string(rune('0'+i%10))
+		if i == 10 {
+			phone = "+989123000100"
+		}
+		if _, err := h2.svc.RequestOTP(ctx, phone, "ip-"+string(rune('a'+i)), ""); err != nil {
+			t.Fatal(err)
+		}
+		p, _ := domain.NormalizePhone(phone, []string{"IR"})
+		_, err := h2.svc.VerifyOTP(ctx, VerifyInput{Phone: phone, Code: h2.sms.code(p.E164), Device: d, ClientIP: "5.5.5.5"})
+		if i < 10 && err != nil {
+			t.Fatalf("account %d: %v", i, err)
+		}
+		if i == 10 && code(err) != "REGISTRATION_LIMITED" {
+			t.Fatalf("11th account from one IP: %v", err)
+		}
 	}
 }

@@ -54,7 +54,23 @@ func (h *Handler) Routes(r chi.Router) {
 		r.With(auth.RequireScope(ScopeWrite, ScopeAdmin)).Post("/{id}/cancel", h.cancelAdmin)
 		idem := idempotency.Middleware(h.Idempotency, idempotency.Options{Scope: scopeBySubject("svc")})
 		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/retry", h.retry)
+		// Refunds take two different admins: one requests, another approves.
 		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/refund", h.refund)
+		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/refund/approve", h.refundApprove)
+		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/refund/reject", h.refundReject)
+	})
+
+	r.Route("/internal/v1/risk", func(r chi.Router) {
+		r.Use(auth.Middleware(h.Verifier, nil, auth.TypeService))
+		r.With(auth.RequireScope(ScopeRead, ScopeAdmin)).Get("/blocks", h.listBlocks)
+		r.With(auth.RequireScope(ScopeAdmin)).Post("/blocks", h.block)
+		r.With(auth.RequireScope(ScopeAdmin)).Post("/blocks/unblock", h.unblock)
+		r.With(auth.RequireScope(ScopeRead, ScopeAdmin)).Get("/events", h.riskEvents)
+	})
+	r.Route("/internal/v1/audit", func(r chi.Router) {
+		r.Use(auth.Middleware(h.Verifier, nil, auth.TypeService))
+		r.With(auth.RequireScope(ScopeAdmin)).Get("/", h.listAudit)
+		r.With(auth.RequireScope(ScopeAdmin)).Get("/verify", h.verifyAudit)
 	})
 }
 
@@ -398,7 +414,17 @@ func readAdminAction(w http.ResponseWriter, r *http.Request) (adminAction, bool)
 	return in, true
 }
 
-func (h *Handler) adminDo(w http.ResponseWriter, r *http.Request, do func(id uuid.UUID, a adminAction) (domain.Order, error)) {
+// admin identifies the person (admin_id from the panel), the calling
+// service account and the person's IP (X-Admin-IP, set by the panel).
+func admin(r *http.Request, a adminAction) app.Admin {
+	ip := strings.TrimSpace(r.Header.Get("X-Admin-IP"))
+	if ip == "" || len(ip) > 64 {
+		ip = httpx.ClientIP(r)
+	}
+	return app.Admin{ID: strings.TrimSpace(a.AdminID), Via: auth.ClaimsFrom(r.Context()).Subject, ClientIP: ip}
+}
+
+func (h *Handler) adminDo(w http.ResponseWriter, r *http.Request, do func(id uuid.UUID, a app.Admin, reason string) (domain.Order, error)) {
 	id, ok := orderID(w, r)
 	if !ok {
 		return
@@ -407,7 +433,7 @@ func (h *Handler) adminDo(w http.ResponseWriter, r *http.Request, do func(id uui
 	if !ok {
 		return
 	}
-	o, err := do(id, a)
+	o, err := do(id, admin(r, a), strings.TrimSpace(a.Reason))
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
@@ -416,19 +442,174 @@ func (h *Handler) adminDo(w http.ResponseWriter, r *http.Request, do func(id uui
 }
 
 func (h *Handler) cancelAdmin(w http.ResponseWriter, r *http.Request) {
-	h.adminDo(w, r, func(id uuid.UUID, a adminAction) (domain.Order, error) {
-		return h.Svc.Cancel(r.Context(), id, nil, domain.ActorAdmin, a.AdminID, a.Reason)
+	h.adminDo(w, r, func(id uuid.UUID, a app.Admin, reason string) (domain.Order, error) {
+		return h.Svc.CancelByAdmin(r.Context(), id, a, reason)
 	})
 }
 
 func (h *Handler) retry(w http.ResponseWriter, r *http.Request) {
-	h.adminDo(w, r, func(id uuid.UUID, a adminAction) (domain.Order, error) {
-		return h.Svc.Retry(r.Context(), id, a.AdminID, a.Reason)
+	h.adminDo(w, r, func(id uuid.UUID, a app.Admin, reason string) (domain.Order, error) {
+		return h.Svc.Retry(r.Context(), id, a, reason)
 	})
 }
 
+// refund records a refund request (202); nothing moves until approval.
 func (h *Handler) refund(w http.ResponseWriter, r *http.Request) {
-	h.adminDo(w, r, func(id uuid.UUID, a adminAction) (domain.Order, error) {
-		return h.Svc.Refund(r.Context(), id, a.AdminID, a.Reason)
-	})
+	id, ok := orderID(w, r)
+	if !ok {
+		return
+	}
+	a, ok := readAdminAction(w, r)
+	if !ok {
+		return
+	}
+	ra, err := h.Svc.RequestRefund(r.Context(), id, admin(r, a), strings.TrimSpace(a.Reason))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusAccepted, ra)
+}
+
+func (h *Handler) refundDecide(w http.ResponseWriter, r *http.Request, approve bool) {
+	id, ok := orderID(w, r)
+	if !ok {
+		return
+	}
+	a, ok := readAdminAction(w, r)
+	if !ok {
+		return
+	}
+	o, ra, err := h.Svc.DecideRefund(r.Context(), id, admin(r, a), approve, strings.TrimSpace(a.Reason))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"order": toOrder(o), "refund_request": ra})
+}
+
+func (h *Handler) refundApprove(w http.ResponseWriter, r *http.Request) { h.refundDecide(w, r, true) }
+func (h *Handler) refundReject(w http.ResponseWriter, r *http.Request)  { h.refundDecide(w, r, false) }
+
+// ---- risk ---------------------------------------------------------------------------
+
+type blockInput struct {
+	Kind      string     `json:"kind"`
+	Value     string     `json:"value"`
+	Reason    string     `json:"reason"`
+	AdminID   string     `json:"admin_id"`
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
+func (h *Handler) setBlock(w http.ResponseWriter, r *http.Request, block bool) {
+	var in blockInput
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	bad := map[string]any{}
+	if strings.TrimSpace(in.AdminID) == "" {
+		bad["admin_id"] = "required"
+	}
+	if n := len([]rune(strings.TrimSpace(in.Reason))); n < 3 || n > 500 {
+		bad["reason"] = "3..500 characters"
+	}
+	if len(bad) > 0 {
+		apperr.Write(w, r, apperr.Validation("invalid block request", bad))
+		return
+	}
+	e, err := h.Svc.SetBlock(r.Context(), admin(r, adminAction{AdminID: in.AdminID}), in.Kind, strings.TrimSpace(in.Value),
+		strings.TrimSpace(in.Reason), block, in.ExpiresAt)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, map[bool]int{true: http.StatusCreated, false: http.StatusOK}[block], e)
+}
+
+func (h *Handler) block(w http.ResponseWriter, r *http.Request)   { h.setBlock(w, r, true) }
+func (h *Handler) unblock(w http.ResponseWriter, r *http.Request) { h.setBlock(w, r, false) }
+
+func limitParam(r *http.Request) int {
+	n, err := strconv.Atoi(r.URL.Query().Get("limit"))
+	if err != nil || n <= 0 || n > app.MaxLimit {
+		return 50
+	}
+	return n
+}
+
+func (h *Handler) listBlocks(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	items, err := h.Svc.Repo.ListBlocks(r.Context(), q.Get("kind"), q.Get("value"), limitParam(r))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	if items == nil {
+		items = []app.BlockEntry{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+type riskEventDTO struct {
+	Rule            string         `json:"rule"`
+	UserID          *uuid.UUID     `json:"user_id"`
+	RecipientMSISDN *string        `json:"recipient_msisdn"`
+	OrderID         *uuid.UUID     `json:"order_id"`
+	Details         map[string]any `json:"details"`
+	CreatedAt       time.Time      `json:"created_at"`
+}
+
+func (h *Handler) riskEvents(w http.ResponseWriter, r *http.Request) {
+	since := time.Now().Add(-24 * time.Hour)
+	if v := r.URL.Query().Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			apperr.Write(w, r, apperr.Validation("invalid since", map[string]any{"since": "RFC 3339 time"}))
+			return
+		}
+		since = t
+	}
+	items, err := h.Svc.Repo.ListRiskEvents(r.Context(), since, limitParam(r))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	out := make([]riskEventDTO, 0, len(items))
+	for _, e := range items {
+		d := riskEventDTO{Rule: e.Rule, UserID: e.UserID, OrderID: e.OrderID, Details: e.Details, CreatedAt: e.CreatedAt.UTC()}
+		if e.RecipientMSISDN != "" {
+			m := e.RecipientMSISDN
+			d.RecipientMSISDN = &m
+		}
+		if d.Details == nil {
+			d.Details = map[string]any{}
+		}
+		out = append(out, d)
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+// ---- audit --------------------------------------------------------------------------
+
+func (h *Handler) listAudit(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	items, err := h.Svc.Repo.ListAudit(r.Context(), q.Get("target_type"), q.Get("target_id"), limitParam(r))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	if items == nil {
+		items = []app.AuditEntry{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) verifyAudit(w http.ResponseWriter, r *http.Request) {
+	res, err := h.Svc.VerifyAudit(r.Context())
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, res)
 }

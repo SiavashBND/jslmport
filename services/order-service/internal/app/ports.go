@@ -77,6 +77,25 @@ type PaymentIntent struct {
 // asking again returns the same intent.
 type Payments interface {
 	CreateIntent(ctx context.Context, req PaymentRequest) (*PaymentIntent, error)
+	// GetIntent reads a payment's current status.
+	GetIntent(ctx context.Context, id uuid.UUID) (*PaymentIntent, error)
+}
+
+// RiskGuard is re-checked by Repository.Create inside its transaction,
+// under per-user and per-recipient locks.
+type RiskGuard struct {
+	Query  RiskQuery
+	Limits RiskLimits
+	Amount money.Money
+}
+
+// Check judges stats against the limits.
+func (g RiskGuard) Check(st RiskStats) error { return g.Limits.Judge(st, g.Amount) }
+
+// SaveExtras are written in the same transaction as a status change.
+type SaveExtras struct {
+	Audit    *AuditEntry
+	Approval *RefundApproval // a decided refund request
 }
 
 // Event is an outbox entry written in the same transaction as the change.
@@ -110,14 +129,33 @@ type Repository interface {
 	NextOrderSeq(ctx context.Context) (int64, error)
 	// Create stores a new order with its first history row and events.
 	// Returns ErrDuplicate when the id or (user, key) already exists.
-	Create(ctx context.Context, o domain.Order, h domain.StatusChange, evs []Event) error
+	// The guard is checked in the transaction; its refusal is returned as is.
+	Create(ctx context.Context, o domain.Order, h domain.StatusChange, evs []Event, guard RiskGuard) error
 	// Get returns nil, nil when absent.
 	Get(ctx context.Context, id uuid.UUID) (*domain.Order, error)
 	// Save stores o if its version is still prevVersion (optimistic lock),
 	// with the history row and the events, in one transaction.
-	Save(ctx context.Context, o domain.Order, prevVersion int, h domain.StatusChange, evs []Event) error
+	Save(ctx context.Context, o domain.Order, prevVersion int, h domain.StatusChange, evs []Event, x SaveExtras) error
 	List(ctx context.Context, q ListQuery) ([]domain.Order, error)
 	History(ctx context.Context, id uuid.UUID) ([]domain.StatusChange, error)
 	// UnpaidBefore lists Created/AwaitingPayment orders created before t.
 	UnpaidBefore(ctx context.Context, t time.Time, limit int) ([]uuid.UUID, error)
+
+	// Fraud controls.
+	RiskStats(ctx context.Context, q RiskQuery) (RiskStats, error)
+	RecordRisk(ctx context.Context, e RiskEvent) error
+	ListRiskEvents(ctx context.Context, since time.Time, limit int) ([]RiskEvent, error)
+	// ActiveBlock returns the block in force for (kind, value), or nil.
+	ActiveBlock(ctx context.Context, kind, value string, now time.Time) (*BlockEntry, error)
+	AddBlock(ctx context.Context, e BlockEntry, audit *AuditEntry) (int64, error)
+	ListBlocks(ctx context.Context, kind, value string, limit int) ([]BlockEntry, error)
+
+	// Admin audit (append-only, hash-chained).
+	ListAudit(ctx context.Context, targetType, targetID string, limit int) ([]AuditEntry, error)
+	WalkAudit(ctx context.Context, fn func(AuditEntry) bool) error
+
+	// Two-person refunds. CreateRefundApproval returns ErrDuplicate when one is pending.
+	CreateRefundApproval(ctx context.Context, ra RefundApproval, audit *AuditEntry) error
+	PendingRefundApproval(ctx context.Context, orderID uuid.UUID) (*RefundApproval, error)
+	DecideRefundApproval(ctx context.Context, ra RefundApproval, audit *AuditEntry) error
 }

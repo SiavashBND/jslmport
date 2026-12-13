@@ -138,6 +138,16 @@ func (p *Payments) CreateIntent(ctx context.Context, req app.PaymentRequest) (*a
 	return &out, nil
 }
 
+// GetIntent reads a payment's status (used before cancelling unpaid orders).
+func (p *Payments) GetIntent(ctx context.Context, id uuid.UUID) (*app.PaymentIntent, error) {
+	var out app.PaymentIntent
+	if _, err := tokenCall(ctx, p.HTTP, p.Tokens, "payment", http.MethodGet,
+		strings.TrimRight(p.BaseURL, "/")+"/internal/v1/payments/"+id.String(), nil, "", &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // decode reads a 2xx body into out, or turns a 4xx error body into an
 // *apperr.Error with the peer's status and code.
 func decode(res *http.Response, out any, peer string) (int, error) {

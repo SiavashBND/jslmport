@@ -25,6 +25,19 @@ const (
 	StatusExpired           Status = "expired"
 	StatusPartiallyRefunded Status = "partially_refunded"
 	StatusRefunded          Status = "refunded"
+	// NeedsReview: the bank reported a payment that does not match the locked
+	// amount (or did not confirm the amount). Neither paid nor failed until a
+	// person decides; nothing is topped up and the order is not cancelled.
+	StatusNeedsReview Status = "needs_review"
+)
+
+// ReviewReason says why a payment is held for review.
+type ReviewReason string
+
+const (
+	ReviewAmountMismatch     ReviewReason = "amount_mismatch"
+	ReviewAmountNotConfirmed ReviewReason = "amount_not_confirmed"
+	ReviewReferenceReused    ReviewReason = "reference_reused"
 )
 
 // FailureReason values match the PaymentFailed event contract.
@@ -44,8 +57,10 @@ const (
 const DefaultTTL = 20 * time.Minute
 
 var transitions = map[Status][]Status{
-	StatusCreated:           {StatusRedirected, StatusExpired},
-	StatusRedirected:        {StatusSucceeded, StatusFailed, StatusExpired},
+	StatusCreated:    {StatusRedirected, StatusExpired},
+	StatusRedirected: {StatusSucceeded, StatusFailed, StatusExpired, StatusNeedsReview},
+	// Resolved only by a person (admin panel, with two-person approval).
+	StatusNeedsReview:       {StatusSucceeded, StatusFailed},
 	StatusSucceeded:         {StatusPartiallyRefunded, StatusRefunded},
 	StatusPartiallyRefunded: {StatusPartiallyRefunded, StatusRefunded},
 }
@@ -90,6 +105,8 @@ type Intent struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	VerifiedAt       *time.Time
+	ReviewReason     *ReviewReason
+	PaidAmount       *int64 // what the bank reported as paid, when it did
 }
 
 func (in *Intent) move(to Status, now time.Time) error {
@@ -121,6 +138,22 @@ func (in *Intent) Succeed(reference string, now time.Time) error {
 		return err
 	}
 	in.GatewayReference, in.VerifiedAt = &reference, &now
+	return nil
+}
+
+// Hold parks a payment the bank reported in a way that does not match the
+// locked price. paid is what the bank said was paid (nil when unknown).
+func (in *Intent) Hold(reason ReviewReason, reference string, paid *int64, message string, now time.Time) error {
+	if err := in.move(StatusNeedsReview, now); err != nil {
+		return err
+	}
+	in.ReviewReason, in.PaidAmount = &reason, paid
+	if reference != "" {
+		in.GatewayReference = &reference
+	}
+	if message != "" {
+		in.GatewayMessage = &message
+	}
 	return nil
 }
 

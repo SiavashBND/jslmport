@@ -108,6 +108,11 @@ func run(args []string) error {
 		PaymentReturnURL: cfg.PaymentReturnURL,
 		Log:              log,
 		StuckAfter:       cfg.StuckAfter,
+		Risk: app.RiskLimits{
+			UserDailyOrders: cfg.UserDailyOrders, UserDailyAmount: cfg.UserDailyAmountIRR,
+			RecipientDailyOrders: cfg.RecipientDailyOrders, RecipientDailyUsers: cfg.RecipientDailyUsers,
+			BurstOrders: cfg.BurstOrders, BurstWindow: cfg.BurstWindow,
+		},
 	}
 	handler := &httpadapter.Handler{
 		Svc: svc,
