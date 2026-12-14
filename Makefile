@@ -79,9 +79,10 @@ lint: lint-go lint-contracts ## golangci-lint + spectral (+ ruff once Django exi
 lint-go:
 	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && GOWORK=off golangci-lint run ./...) || exit 1; done
 
-lint-contracts: ## Lint OpenAPI with spectral and validate event JSON Schemas
+lint-contracts: ## Lint OpenAPI with spectral, validate event JSON Schemas and i18n texts
 	$(SPECTRAL) lint --fail-severity=warn contracts/openapi/*.yaml
 	@python3 scripts/validate_event_schemas.py
+	@python3 scripts/check_i18n.py
 
 gen: ## Generate code from OpenAPI (oapi-codegen) and SQL (sqlc) where configured
 	@for svc in $(GO_SERVICES); do \

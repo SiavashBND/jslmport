@@ -1,0 +1,184 @@
+{
+  "_comment": "User-facing texts in four languages (fa, prs, ps, en). Pashto (ps) entries are drafts until a native speaker has reviewed them (docs/i18n/pashto-review.md). Placeholders in {braces} must be identical in every language. Amounts are in toman; msisdn is shown masked.",
+  "languages": [
+    "fa",
+    "prs",
+    "ps",
+    "en"
+  ],
+  "sms": {
+    "otp": {
+      "note": "Login code. Sent by identity-service.",
+      "fa": "کد ورود شما: {code}\nاین کد را در اختیار دیگران قرار ندهید.",
+      "prs": "کد ورود شما: {code}\nاین کد را با دیگران شریک نسازید.",
+      "ps": "ستاسو د ننوتلو کوډ: {code}\nدا کوډ له بل چا سره مه شریکوئ.",
+      "en": "Your login code: {code}\nDo not share this code with anyone."
+    },
+    "payment_succeeded": {
+      "note": "After the bank confirms the payment.",
+      "fa": "پرداخت سفارش {order_no} به مبلغ {amount} تومان انجام شد. شارژ در حال ارسال به {msisdn} است.",
+      "prs": "پرداخت فرمایش {order_no} به مبلغ {amount} تومان انجام شد. کریدت در حال ارسال به {msisdn} است.",
+      "ps": "د {order_no} فرمایش پیسې ({amount} تومانه) ورکړل شوې. کرېډیټ {msisdn} ته لېږل کېږي.",
+      "en": "Payment of {amount} toman for order {order_no} received. The top-up to {msisdn} is on its way."
+    },
+    "payment_failed": {
+      "note": "The bank refused or the buyer cancelled.",
+      "fa": "پرداخت سفارش {order_no} انجام نشد. اگر مبلغی از حساب شما کم شده، بانک آن را برمی‌گرداند.",
+      "prs": "پرداخت فرمایش {order_no} انجام نشد. اگر پولی از حساب شما کم شده باشد، بانک آن را دوباره برمی‌گرداند.",
+      "ps": "د {order_no} فرمایش پیسې ونه ورکړل شوې. که له ستاسو له حساب څخه پیسې کمې شوې وي، بانک یې بېرته درکوي.",
+      "en": "Payment for order {order_no} did not go through. If money was taken from your account, your bank will return it."
+    },
+    "order_completed": {
+      "note": "The supplier confirmed the top-up.",
+      "fa": "{product} برای {msisdn} با موفقیت انجام شد. سفارش {order_no}",
+      "prs": "{product} برای {msisdn} موفقانه ارسال شد. فرمایش {order_no}",
+      "ps": "{product} {msisdn} ته په بریالیتوب سره ولېږل شو. فرمایش {order_no}",
+      "en": "{product} was sent to {msisdn} successfully. Order {order_no}"
+    },
+    "order_under_review": {
+      "note": "Supplier outcome unknown; the system is checking. No second top-up, no refund until the answer is final.",
+      "fa": "ارسال شارژ سفارش {order_no} در حال بررسی است. نتیجه را با پیامک اطلاع می‌دهیم.",
+      "prs": "ارسال کریدت فرمایش {order_no} در حال بررسی است. نتیجه را از طریق پیامک به شما اطلاع می‌دهیم.",
+      "ps": "د {order_no} فرمایش د کرېډیټ لېږل تر څېړنې لاندې دي. پایله به درته د پیغام له لارې ووایو.",
+      "en": "The top-up for order {order_no} is being checked. We will text you the result."
+    },
+    "refund_pending": {
+      "note": "The top-up definitely failed; the money is being returned.",
+      "fa": "شارژ سفارش {order_no} انجام نشد. مبلغ {amount} تومان به حساب شما برگردانده می‌شود.",
+      "prs": "کریدت فرمایش {order_no} ارسال نشد. مبلغ {amount} تومان دوباره به حساب شما برگردانده می‌شود.",
+      "ps": "د {order_no} فرمایش کرېډیټ ونه لېږل شو. {amount} تومانه به ستاسو حساب ته بېرته ورکړل شي.",
+      "en": "The top-up for order {order_no} failed. {amount} toman will be returned to your account."
+    },
+    "refund_completed": {
+      "note": "The bank confirmed the refund.",
+      "fa": "مبلغ {amount} تومان سفارش {order_no} به حساب شما برگشت داده شد.",
+      "prs": "مبلغ {amount} تومان فرمایش {order_no} به حساب شما برگشت داده شد.",
+      "ps": "د {order_no} فرمایش {amount} تومانه ستاسو حساب ته بېرته ورکړل شول.",
+      "en": "{amount} toman for order {order_no} has been returned to your account."
+    }
+  },
+  "order_status": {
+    "Created": {
+      "fa": "ثبت شد",
+      "prs": "ثبت شد",
+      "ps": "ثبت شو",
+      "en": "Created"
+    },
+    "AwaitingPayment": {
+      "fa": "در انتظار پرداخت",
+      "prs": "در انتظار پرداخت",
+      "ps": "د پیسو ورکولو په تمه",
+      "en": "Awaiting payment"
+    },
+    "Paid": {
+      "fa": "پرداخت شد",
+      "prs": "پرداخت شد",
+      "ps": "پیسې ورکړل شوې",
+      "en": "Paid"
+    },
+    "Processing": {
+      "fa": "در حال ارسال شارژ",
+      "prs": "در حال ارسال کریدت",
+      "ps": "کرېډیټ لېږل کېږي",
+      "en": "Sending top-up"
+    },
+    "UnderReview": {
+      "fa": "در حال بررسی",
+      "prs": "در حال بررسی",
+      "ps": "تر څېړنې لاندې",
+      "en": "Under review"
+    },
+    "Completed": {
+      "fa": "انجام شد",
+      "prs": "تکمیل شد",
+      "ps": "بشپړ شو",
+      "en": "Completed"
+    },
+    "PaymentFailed": {
+      "fa": "پرداخت ناموفق",
+      "prs": "پرداخت ناکام",
+      "ps": "پیسې ورکول ناکام شول",
+      "en": "Payment failed"
+    },
+    "SupplierFailed": {
+      "fa": "ارسال شارژ ناموفق",
+      "prs": "ارسال کریدت ناکام",
+      "ps": "د کرېډیټ لېږل ناکام شول",
+      "en": "Top-up failed"
+    },
+    "RefundPending": {
+      "fa": "در حال بازگرداندن وجه",
+      "prs": "در حال برگرداندن پول",
+      "ps": "پیسې بېرته ورکول کېږي",
+      "en": "Refund in progress"
+    },
+    "Refunded": {
+      "fa": "وجه بازگردانده شد",
+      "prs": "پول برگردانده شد",
+      "ps": "پیسې بېرته ورکړل شوې",
+      "en": "Refunded"
+    },
+    "Cancelled": {
+      "fa": "لغو شد",
+      "prs": "لغو شد",
+      "ps": "لغوه شو",
+      "en": "Cancelled"
+    }
+  },
+  "errors": {
+    "QUOTE_EXPIRED": {
+      "fa": "اعتبار قیمت تمام شد. لطفاً دوباره قیمت بگیرید.",
+      "prs": "اعتبار قیمت ختم شد. لطفاً دوباره قیمت بگیرید.",
+      "ps": "د بیې موده پای ته ورسېده. مهرباني وکړئ بیا بیه واخلئ.",
+      "en": "This price has expired. Please get a new price."
+    },
+    "ORDER_REFUSED": {
+      "fa": "این سفارش در حال حاضر قابل ثبت نیست.",
+      "prs": "این فرمایش فعلاً ثبت شده نمی‌تواند.",
+      "ps": "دا فرمایش اوس نه شي ثبتېدای.",
+      "en": "This order can't be placed right now."
+    },
+    "RATE_LIMITED": {
+      "fa": "تعداد درخواست‌ها زیاد است. کمی بعد دوباره تلاش کنید.",
+      "prs": "درخواست‌ها زیاد است. کمی بعد دوباره کوشش کنید.",
+      "ps": "ډېرې غوښتنې. لږ وروسته بیا هڅه وکړئ.",
+      "en": "Too many requests. Please try again shortly."
+    },
+    "OTP_INVALID": {
+      "fa": "کد واردشده درست نیست.",
+      "prs": "کد واردشده درست نیست.",
+      "ps": "دننه شوی کوډ سم نه دی.",
+      "en": "The code is incorrect."
+    },
+    "LOGIN_TEMPORARILY_LOCKED": {
+      "fa": "به دلیل تلاش‌های ناموفق، ورود تا ۳۰ دقیقه ممکن نیست.",
+      "prs": "به دلیل کوشش‌های ناکام، تا ۳۰ دقیقه وارد شده نمی‌توانید.",
+      "ps": "د ناکامو هڅو له امله تر ۳۰ دقیقو پورې نه شئ ننوتلای.",
+      "en": "Too many wrong codes. Please try again in 30 minutes."
+    },
+    "OPERATOR_NOT_DETECTED": {
+      "fa": "اپراتور این شماره شناسایی نشد. شماره افغانستان را بررسی کنید.",
+      "prs": "شرکت مخابراتی این شماره شناخته نشد. شماره افغانستان را بررسی کنید.",
+      "ps": "د دې شمېرې شرکت ونه پېژندل شو. د افغانستان شمېره وګورئ.",
+      "en": "We couldn't recognise the operator. Please check the Afghan number."
+    },
+    "OTP_EXPIRED": {
+      "fa": "اعتبار کد تمام شد. کد تازه بگیرید.",
+      "prs": "اعتبار کد ختم شد. کد تازه بگیرید.",
+      "ps": "د کوډ موده پای ته ورسېده. نوی کوډ واخلئ.",
+      "en": "This code has expired. Please request a new one."
+    },
+    "OTP_ATTEMPTS_EXCEEDED": {
+      "fa": "تعداد تلاش‌ها برای این کد تمام شد. کد تازه بگیرید.",
+      "prs": "شمار کوشش‌ها برای این کد ختم شد. کد تازه بگیرید.",
+      "ps": "د دې کوډ لپاره هڅې پای ته ورسېدې. نوی کوډ واخلئ.",
+      "en": "Too many attempts for this code. Please request a new one."
+    },
+    "MSISDN_OPERATOR_MISMATCH": {
+      "fa": "این بسته برای اپراتور این شماره نیست.",
+      "prs": "این بسته برای شرکت مخابراتی این شماره نیست.",
+      "ps": "دا بسته د دې شمېرې د شرکت لپاره نه ده.",
+      "en": "This bundle isn't for this number's operator."
+    }
+  }
+}

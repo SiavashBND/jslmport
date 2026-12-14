@@ -81,6 +81,7 @@ jobs:
               - 'contracts/**'
               - '.spectral.yaml'
               - 'scripts/validate_event_schemas.py'
+              - 'scripts/check_i18n.py'
             infra:
               - 'infrastructure/**'
               - 'scripts/**'
@@ -147,6 +148,7 @@ jobs:
         run: |
           pip install jsonschema==4.* rfc3339-validator
           python3 scripts/validate_event_schemas.py
+          python3 scripts/check_i18n.py
 
   infra:
     needs: changes
