@@ -25,9 +25,12 @@ func New(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool} }
 
 var _ app.Repository = (*Repo)(nil)
 
-const orderCols = `id, order_no, user_id, status, product_snapshot, price_snapshot, recipient_msisdn,
+const baseCols = `id, order_no, user_id, status, product_snapshot, price_snapshot, recipient_msisdn,
 	pay_amount, pay_currency, payment_id, provider_request_id, failure_reason, correlation_id,
 	idempotency_key, version, created_at, updated_at`
+
+const orderCols = baseCols + `, held_reason, held_at, supplier_review, supplier_review_at,
+	dispatch_attempts, next_dispatch_at, dispatch_error, retry_pending, retry_count`
 
 func scanOrder(row pgx.Row) (domain.Order, error) {
 	var o domain.Order
@@ -35,7 +38,9 @@ func scanOrder(row pgx.Row) (domain.Order, error) {
 	var status string
 	err := row.Scan(&o.ID, &o.OrderNo, &o.UserID, &status, &product, &price, &o.RecipientMSISDN,
 		&o.PayAmount.Amount, &o.PayAmount.Currency, &o.PaymentID, &o.ProviderRequestID, &o.FailureReason,
-		&o.CorrelationID, &o.IdempotencyKey, &o.Version, &o.CreatedAt, &o.UpdatedAt)
+		&o.CorrelationID, &o.IdempotencyKey, &o.Version, &o.CreatedAt, &o.UpdatedAt,
+		&o.HeldReason, &o.HeldAt, &o.SupplierReview, &o.SupplierReviewAt,
+		&o.DispatchAttempts, &o.NextDispatchAt, &o.DispatchError, &o.RetryPending, &o.RetryCount)
 	if err != nil {
 		return o, err
 	}
@@ -76,7 +81,7 @@ func (r *Repo) Create(ctx context.Context, o domain.Order, h domain.StatusChange
 		if err := guard.Check(st); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO orders (`+orderCols+`)
+		if _, err := tx.Exec(ctx, `INSERT INTO orders (`+baseCols+`)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 			o.ID, o.OrderNo, o.UserID, string(o.Status), product, price, o.RecipientMSISDN,
 			o.PayAmount.Amount, o.PayAmount.Currency, o.PaymentID, o.ProviderRequestID, o.FailureReason,
@@ -110,7 +115,8 @@ func writeHistoryAndEvents(ctx context.Context, tx pgx.Tx, h domain.StatusChange
 }
 
 func (r *Repo) Get(ctx context.Context, id uuid.UUID) (*domain.Order, error) {
-	o, err := scanOrder(r.pool.QueryRow(ctx, `SELECT `+orderCols+` FROM orders WHERE id = $1`, id))
+	// Inside an event handler this reads the handler's own transaction.
+	o, err := scanOrder(pgxutil.DB(ctx, r.pool).QueryRow(ctx, `SELECT `+orderCols+` FROM orders WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -122,15 +128,8 @@ func (r *Repo) Get(ctx context.Context, id uuid.UUID) (*domain.Order, error) {
 
 func (r *Repo) Save(ctx context.Context, o domain.Order, prevVersion int, h domain.StatusChange, evs []app.Event, x app.SaveExtras) error {
 	return pgxutil.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE orders SET status = $3, payment_id = $4, provider_request_id = $5,
-			failure_reason = $6, version = $7, updated_at = $8
-			WHERE id = $1 AND version = $2`,
-			o.ID, prevVersion, string(o.Status), o.PaymentID, o.ProviderRequestID, o.FailureReason, o.Version, o.UpdatedAt)
-		if err != nil {
+		if err := updateOrder(ctx, tx, o, prevVersion); err != nil {
 			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return app.ErrVersionConflict
 		}
 		if x.Approval != nil {
 			if err := decideApproval(ctx, tx, *x.Approval); err != nil {
@@ -146,6 +145,72 @@ func (r *Repo) Save(ctx context.Context, o domain.Order, prevVersion int, h doma
 	})
 }
 
+// SaveSaga stores bookkeeping that is not a status change (no history row).
+func (r *Repo) SaveSaga(ctx context.Context, o domain.Order, prevVersion int, evs []app.Event, x app.SaveExtras) error {
+	return pgxutil.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := updateOrder(ctx, tx, o, prevVersion); err != nil {
+			return err
+		}
+		if x.Audit != nil {
+			if err := appendAudit(ctx, tx, x.Audit); err != nil {
+				return err
+			}
+		}
+		for _, e := range evs {
+			if err := outbox.Insert(ctx, tx, e.RoutingKey, e.Envelope); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func updateOrder(ctx context.Context, tx pgx.Tx, o domain.Order, prevVersion int) error {
+	tag, err := tx.Exec(ctx, `UPDATE orders SET status = $3, payment_id = $4, provider_request_id = $5,
+		failure_reason = $6, version = $7, updated_at = $8,
+		held_reason = $9, held_at = $10, supplier_review = $11, supplier_review_at = $12,
+		dispatch_attempts = $13, next_dispatch_at = $14, dispatch_error = $15, retry_pending = $16, retry_count = $17
+		WHERE id = $1 AND version = $2`,
+		o.ID, prevVersion, string(o.Status), o.PaymentID, o.ProviderRequestID, o.FailureReason, o.Version, o.UpdatedAt,
+		o.HeldReason, o.HeldAt, o.SupplierReview, o.SupplierReviewAt,
+		o.DispatchAttempts, o.NextDispatchAt, o.DispatchError, o.RetryPending, o.RetryCount)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return app.ErrVersionConflict
+	}
+	return nil
+}
+
+// DueDispatch lists paid orders to hand to provider-engine now.
+func (r *Repo) DueDispatch(ctx context.Context, now time.Time, limit int) ([]uuid.UUID, error) {
+	rows, err := r.pool.Query(ctx, `SELECT id FROM orders
+		WHERE status = 'Paid' AND held_at IS NULL AND (next_dispatch_at IS NULL OR next_dispatch_at <= $1)
+		ORDER BY updated_at LIMIT $2`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+// ListWindow pages orders created in [from, to), oldest first.
+func (r *Repo) ListWindow(ctx context.Context, from, to time.Time, after *app.Cursor, limit int) ([]domain.Order, error) {
+	q := `SELECT ` + orderCols + ` FROM orders WHERE created_at >= $1 AND created_at < $2`
+	args := []any{from, to}
+	if after != nil {
+		q += ` AND (created_at, id) > ($3, $4)`
+		args = append(args, after.CreatedAt, after.ID)
+	}
+	args = append(args, limit)
+	q += fmt.Sprintf(` ORDER BY created_at, id LIMIT $%d`, len(args))
+	rows, err := r.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Order, error) { return scanOrder(row) })
+}
+
 func (r *Repo) List(ctx context.Context, q app.ListQuery) ([]domain.Order, error) {
 	var where []string
 	var args []any
@@ -159,8 +224,13 @@ func (r *Repo) List(ctx context.Context, q app.ListQuery) ([]domain.Order, error
 	if q.Status != nil {
 		where = append(where, "status = "+arg(string(*q.Status)))
 	}
+	if q.Held {
+		where = append(where, "held_at IS NOT NULL")
+	}
 	if q.Stuck {
-		where = append(where, "(status = 'SupplierFailed' OR (status = 'Processing' AND updated_at < "+arg(q.StuckAfter)+"))")
+		// Waiting on a person, or on a step that should have finished.
+		where = append(where, "(status = 'SupplierFailed' OR held_at IS NOT NULL OR supplier_review IS NOT NULL OR "+
+			"(status IN ('Paid', 'Processing', 'RefundPending') AND updated_at < "+arg(q.StuckAfter)+"))")
 	}
 	if q.After != nil {
 		where = append(where, "(created_at, id) < ("+arg(q.After.CreatedAt)+", "+arg(q.After.ID)+")")
@@ -199,7 +269,7 @@ func (r *Repo) History(ctx context.Context, id uuid.UUID) ([]domain.StatusChange
 
 func (r *Repo) UnpaidBefore(ctx context.Context, t time.Time, limit int) ([]uuid.UUID, error) {
 	rows, err := r.pool.Query(ctx, `SELECT id FROM orders
-		WHERE status IN ('Created', 'AwaitingPayment') AND created_at < $1
+		WHERE status IN ('Created', 'AwaitingPayment') AND held_at IS NULL AND created_at < $1
 		ORDER BY created_at LIMIT $2`, t, limit)
 	if err != nil {
 		return nil, err

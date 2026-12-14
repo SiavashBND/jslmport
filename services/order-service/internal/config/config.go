@@ -27,6 +27,7 @@ type Config struct {
 	CatalogURL  string
 	IdentityURL string
 	PaymentURL  string
+	ProviderURL string
 	// PaymentReturnURL: the app page users land on after the gateway.
 	PaymentReturnURL string
 
@@ -36,6 +37,14 @@ type Config struct {
 
 	ExpiryInterval time.Duration
 	StuckAfter     time.Duration
+
+	// Saga (ADR-0013).
+	DispatchInterval time.Duration
+	// AutoRefundMaxToman: after a definitive top-up failure, refunds up to
+	// this amount (toman) go out without a person; above it one admin must
+	// approve. 0 (default): every refund needs approval.
+	AutoRefundMaxToman int64
+	ReconcileHourUTC   int
 
 	// Fraud-control limits (ADR-0011).
 	UserDailyOrders      int
@@ -68,6 +77,7 @@ func Load() (Config, error) {
 		CatalogURL:  env.String("CATALOG_URL", "http://catalog-service:8102"),
 		IdentityURL: env.String("IDENTITY_URL", "http://identity-service:8101"),
 		PaymentURL:  env.String("PAYMENT_URL", "http://payment-service:8105"),
+		ProviderURL: env.String("PROVIDER_URL", "http://provider-engine:8106"),
 
 		PaymentReturnURL: env.String("PAYMENT_RETURN_URL", "http://localhost:8080/demo/"),
 
@@ -76,6 +86,10 @@ func Load() (Config, error) {
 
 		ExpiryInterval: env.Duration("EXPIRY_INTERVAL", time.Minute),
 		StuckAfter:     env.Duration("STUCK_AFTER", 10*time.Minute),
+
+		DispatchInterval:   env.Duration("DISPATCH_INTERVAL", 2*time.Second),
+		AutoRefundMaxToman: int64(env.Int("AUTO_REFUND_MAX_TOMAN", 0)),
+		ReconcileHourUTC:   env.Int("RECONCILE_HOUR_UTC", 23),
 
 		UserDailyOrders:      env.Int("RISK_USER_DAILY_ORDERS", 10),
 		UserDailyAmountIRR:   int64(env.Int("RISK_USER_DAILY_AMOUNT_IRR", 50_000_000)),
@@ -96,6 +110,15 @@ func Load() (Config, error) {
 		c.BurstOrders < 1 || c.BurstWindow < time.Minute {
 		errs = append(errs, errors.New("RISK_* limits must be positive (burst window >= 1m)"))
 	}
+	if c.AutoRefundMaxToman < 0 || c.AutoRefundMaxToman > 1_000_000_000 {
+		errs = append(errs, errors.New("AUTO_REFUND_MAX_TOMAN must be 0..1e9"))
+	}
+	if c.ReconcileHourUTC < 0 || c.ReconcileHourUTC > 23 {
+		errs = append(errs, errors.New("RECONCILE_HOUR_UTC must be 0..23"))
+	}
+	if c.DispatchInterval < 100*time.Millisecond {
+		errs = append(errs, errors.New("DISPATCH_INTERVAL must be >= 100ms"))
+	}
 	if c.RabbitURL == "" {
 		errs = append(errs, errors.New("RABBITMQ_URL is required"))
 	}
@@ -110,3 +133,6 @@ func (c Config) ClientSecret() (string, error) {
 	}
 	return strings.TrimSpace(string(b)), nil
 }
+
+// AutoRefundMaxIRR is the automatic-refund ceiling in rial (1 toman = 10 rial).
+func (c Config) AutoRefundMaxIRR() int64 { return c.AutoRefundMaxToman * 10 }

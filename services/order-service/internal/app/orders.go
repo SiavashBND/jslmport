@@ -58,6 +58,14 @@ type Service struct {
 	StuckAfter time.Duration
 	// Risk holds the fraud-control limits (zero values take the defaults).
 	Risk RiskLimits
+	// Providers is provider-engine (the saga's supplier side).
+	Providers Providers
+	// PaymentList reads payment-service's payments for reconciliation.
+	PaymentList PaymentLister
+	// AutoRefundMax: after a definitive top-up failure, payments up to this
+	// amount (IRR, minor units) are refunded at once; larger ones wait for a
+	// person's approval. 0: every refund waits for approval.
+	AutoRefundMax int64
 }
 
 func (s *Service) now() time.Time {
@@ -355,19 +363,6 @@ func (s *Service) CancelByAdmin(ctx context.Context, id uuid.UUID, a Admin, reas
 		nil, s.auditStatus(ctx, a, "order.cancel", id, reason))
 }
 
-// Retry (admin): SupplierFailed → Processing. In M1.7 the OrderProcessing
-// step also re-sends the order to provider-engine.
-func (s *Service) Retry(ctx context.Context, id uuid.UUID, a Admin, reason string) (domain.Order, error) {
-	return s.transitionWith(ctx, id, nil, domain.Change{To: domain.StatusProcessing, Actor: domain.ActorAdmin, ActorID: a.ID, Reason: reason},
-		func(o domain.Order) ([]Event, error) {
-			ev, err := s.event(ctx, o, "OrderProcessing", map[string]any{
-				"order_id": o.ID, "order_no": o.OrderNo, "user_id": o.UserID,
-				"product_id": o.Product.ProductID, "recipient_msisdn": o.RecipientMSISDN,
-			})
-			return []Event{ev}, err
-		}, s.auditStatus(ctx, a, "order.retry", id, reason))
-}
-
 func (s *Service) auditStatus(ctx context.Context, a Admin, action string, id uuid.UUID, reason string) func(before, after domain.Order) SaveExtras {
 	return func(before, after domain.Order) SaveExtras {
 		return SaveExtras{Audit: s.audit(ctx, a, action, "order", id.String(), reason,
@@ -381,14 +376,31 @@ func (s *Service) transition(ctx context.Context, id uuid.UUID, owner *uuid.UUID
 	return s.transitionWith(ctx, id, owner, c, evs, nil)
 }
 
-// transition applies one status change with optimistic locking; on a
-// version conflict it re-reads and tries again (up to 3 times).
 func (s *Service) transitionWith(ctx context.Context, id uuid.UUID, owner *uuid.UUID, c domain.Change,
+	evs func(o domain.Order) ([]Event, error), extras func(before, after domain.Order) SaveExtras) (domain.Order, error) {
+	return s.transitionOwned(ctx, id, owner, c, nil, evs, extras)
+}
+
+// transitionFull is transitionWith for any order (no owner check), with
+// saga bookkeeping changed in the same write.
+func (s *Service) transitionFull(ctx context.Context, id uuid.UUID, c domain.Change, mutate func(o *domain.Order),
+	evs func(o domain.Order) ([]Event, error), extras func(before, after domain.Order) SaveExtras) (domain.Order, error) {
+	return s.transitionOwned(ctx, id, nil, c, mutate, evs, extras)
+}
+
+// transitionOwned applies one status change with optimistic locking; on a
+// version conflict it re-reads and tries again (up to 3 times). A held order
+// does not move: a person decides first.
+func (s *Service) transitionOwned(ctx context.Context, id uuid.UUID, owner *uuid.UUID, c domain.Change, mutate func(o *domain.Order),
 	evs func(o domain.Order) ([]Event, error), extras func(before, after domain.Order) SaveExtras) (domain.Order, error) {
 	for range 3 {
 		o, err := s.Get(ctx, id, owner)
 		if err != nil {
 			return domain.Order{}, err
+		}
+		if o.HeldReason != nil {
+			return domain.Order{}, apperr.New(http.StatusConflict, CodeOrderHeld, "the order is held for review").
+				WithDetails(map[string]any{"reason": *o.HeldReason})
 		}
 		before := o
 		prev, from := o.Version, o.Status
@@ -402,6 +414,9 @@ func (s *Service) transitionWith(ctx context.Context, id uuid.UUID, owner *uuid.
 			return domain.Order{}, err
 		}
 		o.Version = prev + 1
+		if mutate != nil {
+			mutate(&o)
+		}
 		var list []Event
 		if evs != nil {
 			if list, err = evs(o); err != nil {

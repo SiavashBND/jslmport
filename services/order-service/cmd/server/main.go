@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/siavashbnd/jslmport/services/order-service/internal/adapters/clients"
+	eventsadapter "github.com/siavashbnd/jslmport/services/order-service/internal/adapters/events"
 	httpadapter "github.com/siavashbnd/jslmport/services/order-service/internal/adapters/http"
 	"github.com/siavashbnd/jslmport/services/order-service/internal/adapters/postgres"
 	"github.com/siavashbnd/jslmport/services/order-service/internal/app"
@@ -97,14 +98,19 @@ func run(args []string) error {
 	peerHTTP := httpclient.New(httpclient.Options{Timeout: 3 * time.Second})
 	tokens := &auth.ClientCredentials{
 		URL: cfg.IdentityURL + "/internal/v1/auth/token", ClientID: cfg.ClientID, ClientSecret: secret,
-		Scopes: []string{"pricing:consume", "payments:write"}, HTTP: peerHTTP,
+		Scopes: []string{"pricing:consume", "payments:write", "payments:read", "providers:write", "providers:read"}, HTTP: peerHTTP,
 	}
+	payments := &clients.Payments{BaseURL: cfg.PaymentURL, HTTP: httpclient.New(httpclient.Options{Timeout: 10 * time.Second}), Tokens: tokens}
 	svc := &app.Service{
 		Repo:    postgres.New(pool),
 		Pricing: &clients.Pricing{BaseURL: cfg.PricingURL, HTTP: peerHTTP, Tokens: tokens},
 		Catalog: &clients.Catalog{BaseURL: cfg.CatalogURL, HTTP: peerHTTP},
 		// Opening a gateway session can take a few seconds.
-		Payments:         &clients.Payments{BaseURL: cfg.PaymentURL, HTTP: httpclient.New(httpclient.Options{Timeout: 10 * time.Second}), Tokens: tokens},
+		Payments:    payments,
+		PaymentList: payments,
+		Providers:   &clients.Providers{BaseURL: cfg.ProviderURL, HTTP: httpclient.New(httpclient.Options{Timeout: 10 * time.Second}), Tokens: tokens},
+		// The operator's ceiling for automatic refunds (0: always a person).
+		AutoRefundMax:    cfg.AutoRefundMaxIRR(),
 		PaymentReturnURL: cfg.PaymentReturnURL,
 		Log:              log,
 		StuckAfter:       cfg.StuckAfter,
@@ -126,6 +132,16 @@ func run(args []string) error {
 	relay := &outbox.Relay{DB: pool, Publisher: &rabbitmq.Publisher{Conn: mq}, Logger: log}
 	go relay.Run(ctx)
 	go svc.RunExpiry(ctx, cfg.ExpiryInterval)
+	go svc.RunDispatcher(ctx, cfg.DispatchInterval)
+	go svc.RunNightly(ctx, cfg.ReconcileHourUTC)
+	consumer := &rabbitmq.Consumer{Conn: mq, DB: pool, Queue: eventsadapter.Queue, Handler: eventsadapter.Handler(svc), Logger: log}
+	go func() {
+		if err := consumer.Run(ctx); err != nil && ctx.Err() == nil {
+			log.Error("event consumer stopped", "error", err)
+			stop()
+		}
+	}()
+	log.Info("saga configured", "auto_refund_max_toman", cfg.AutoRefundMaxToman)
 
 	router := server.NewRouter(log, map[string]health.Checker{"postgres": pool.Ping, "rabbitmq": mq.Ping})
 	handler.Routes(router)

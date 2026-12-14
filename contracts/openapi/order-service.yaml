@@ -19,6 +19,7 @@ tags:
   - name: orders-internal
   - name: risk
   - name: audit
+  - name: reconciliation
   - name: ops
 security:
   - bearerAuth: []
@@ -190,7 +191,7 @@ paths:
     get:
       operationId: listOrdersInternal
       summary: List orders (admin)
-      description: Filter by status, user, stuck orders.
+      description: Filter by status, user, stuck or held orders. Items carry the saga bookkeeping (review).
       tags: [orders-internal]
       security: [{ serviceAuth: [] }]
       parameters:
@@ -202,7 +203,13 @@ paths:
           schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
         - name: stuck
           in: query
-          description: Only orders in Processing for more than 10 minutes or in SupplierFailed.
+          description: |
+            Orders waiting on a person (SupplierFailed, held, top-up under
+            review) or Paid/Processing/RefundPending for longer than STUCK_AFTER.
+          schema: { type: boolean }
+        - name: held
+          in: query
+          description: Only orders held for review (payment or top-up did not match the order).
           schema: { type: boolean }
         - $ref: './components/common.yaml#/components/parameters/Cursor'
         - $ref: './components/common.yaml#/components/parameters/Limit'
@@ -273,7 +280,15 @@ paths:
     post:
       operationId: retryOrder
       summary: Retry supplier fulfilment (admin)
-      description: SupplierFailed → Processing; emits OrderProcessing. Requires scope admin.
+      description: |
+        SupplierFailed → Processing; emits OrderProcessing, then asks
+        provider-engine to send again. The caller's own bearer token is passed
+        on to provider-engine, which checks it (order-service's account may
+        not retry). If provider-engine does not answer, the order stays
+        Processing with review.retry_pending and 503 RETRY_NOT_CONFIRMED is
+        returned: call again (same retry, never a second top-up). Refused
+        for a held order (409 ORDER_HELD_FOR_REVIEW) or while a refund
+        request waits for approval (409). Requires scope admin.
       tags: [orders-internal]
       security: [{ serviceAuth: [] }]
       parameters:
@@ -290,6 +305,8 @@ paths:
         '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components/common.yaml#/components/responses/Unprocessable' }
+        '503': { $ref: './components/common.yaml#/components/responses/ServiceUnavailable' }
   /internal/v1/orders/{id}/refund:
     post:
       operationId: requestRefund
@@ -502,6 +519,76 @@ paths:
                   problem: { type: string }
         '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
         '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/orders-reconciliation/runs:
+    get:
+      operationId: listOrderReconciliationRuns
+      summary: Latest three-way reconciliation runs
+      description: |
+        Nightly, every order is compared with its payment (payment-service)
+        and its top-up (provider-engine), read-only. Scopes orders:read or admin.
+      tags: [reconciliation]
+      security: [{ serviceAuth: [] }]
+      responses:
+        '200':
+          description: Newest first (at most 50).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/RecoRun' } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/orders-reconciliation/runs/{run}/mismatches:
+    get:
+      operationId: listOrderReconciliationMismatches
+      summary: Differences found by one run (append-only)
+      description: Stored append-only. Scopes orders:read or admin.
+      tags: [reconciliation]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: run, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Differences.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/RecoMismatch' } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/orders-reconciliation/run:
+    post:
+      operationId: runOrderReconciliation
+      summary: Run a three-way reconciliation now (admin)
+      description: Window at most 31 days. Read-only towards the other services. Scope admin.
+      tags: [reconciliation]
+      security: [{ serviceAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to, admin_id]
+              additionalProperties: false
+              properties:
+                from: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+                to: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+                admin_id: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        '200':
+          description: The run (status failed when a peer could not be read).
+          content: { application/json: { schema: { $ref: '#/components/schemas/RecoRun' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
   /healthz:
     get:
       operationId: healthz
@@ -583,7 +670,7 @@ components:
             required: [admin_id, reason]
             additionalProperties: false
             properties:
-              admin_id: { type: string }
+              admin_id: { type: string, maxLength: 100, description: The person acting; "system" is reserved for the saga. }
               reason: { type: string, minLength: 3, maxLength: 500 }
   schemas:
     RefundRequest:
@@ -673,8 +760,65 @@ components:
         provider_request_id: { type: [string, 'null'], format: uuid }
         failure_reason: { type: [string, 'null'] }
         correlation_id: { type: string }
+        under_review:
+          type: boolean
+          description: Held for a person, or the top-up's result is not yet definitive. Nothing more happens on its own.
+        review:
+          description: Saga bookkeeping (internal API only).
+          $ref: '#/components/schemas/OrderReview'
         created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
         updated_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+    OrderReview:
+      type: object
+      required: [held_reason, held_at, supplier_review, supplier_review_at, dispatch_attempts, dispatch_error, retry_pending, retry_count]
+      additionalProperties: false
+      properties:
+        held_reason:
+          type: [string, 'null']
+          description: |
+            paid_amount_mismatch, payment_mismatch, paid_after_close,
+            supplier_order_mismatch, supplier_face_value_mismatch,
+            supplier_succeeded_after_failure.
+        held_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+        supplier_review: { type: [string, 'null'], enum: [unknown, needs_review, null] }
+        supplier_review_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+        dispatch_attempts: { type: integer, minimum: 0 }
+        dispatch_error: { type: [string, 'null'] }
+        retry_pending: { type: boolean }
+        retry_count: { type: integer, minimum: 0 }
+    RecoRun:
+      type: object
+      required: [id, window_from, window_to, trigger, started_by, status, checked, mismatches, error, started_at, finished_at]
+      properties:
+        id: { type: integer }
+        window_from: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        window_to: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        trigger: { type: string, enum: [schedule, manual] }
+        started_by: { type: [string, 'null'] }
+        status: { type: string, enum: [running, completed, failed] }
+        checked: { type: integer, minimum: 0 }
+        mismatches: { type: integer, minimum: 0 }
+        error: { type: [string, 'null'] }
+        started_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        finished_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+    RecoMismatch:
+      type: object
+      required: [run_id, order_id, payment_id, supplier_order_id, kind, severity, order, payment, supplier, created_at]
+      properties:
+        run_id: { type: integer }
+        order_id: { type: [string, 'null'], format: uuid }
+        payment_id: { type: [string, 'null'], format: uuid }
+        supplier_order_id: { type: [string, 'null'], format: uuid }
+        kind:
+          type: string
+          enum: [topped_up_and_refunded, topped_up_without_payment, paid_not_delivered, completed_without_topup,
+                 completed_without_payment, refund_not_at_bank, amount_differs, payment_of_another_user,
+                 payment_without_order, topup_without_order, status_differs, held_for_review, waiting_on_person, stuck]
+        severity: { type: string, enum: [critical, warning] }
+        order: { type: object, description: The order's side (status, amount, hold). }
+        payment: { type: object, description: payment-service's side. }
+        supplier: { type: object, description: provider-engine's side (no recipient number). }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
     Timeline:
       type: object
       required: [order_id, order_no, status, correlation_id, entries]

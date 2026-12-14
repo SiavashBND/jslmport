@@ -50,10 +50,38 @@ type Order struct {
 	FailureReason     *string
 	CorrelationID     string
 	IdempotencyKey    string
-	Version           int
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	Saga
+	Version   int
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
+
+// Saga is the order's bookkeeping for the steps it waits on; none of it is
+// a status, and it changes without a history row.
+type Saga struct {
+	// HeldReason: the bank's success did not match this order. The order
+	// does not move until a person decides (ADR-0013).
+	HeldReason *string
+	HeldAt     *time.Time
+	// SupplierReview: provider-engine has the top-up under review (unknown
+	// or needs_review); cleared by its final answer.
+	SupplierReview   *string
+	SupplierReviewAt *time.Time
+	DispatchAttempts int
+	NextDispatchAt   *time.Time
+	DispatchError    *string
+	// RetryPending: an admin retry was accepted here; its hand-over to
+	// provider-engine is not confirmed yet.
+	RetryPending bool
+	RetryCount   int
+}
+
+// Hold reasons.
+const (
+	HoldAmountMismatch  = "paid_amount_mismatch"
+	HoldPaymentMismatch = "payment_mismatch"
+	HoldPaidAfterClose  = "paid_after_close"
+)
 
 // StatusChange is one row of order_status_history.
 type StatusChange struct {
@@ -74,6 +102,8 @@ type Change struct {
 	Reason  string
 	// PaymentID links the payment intent (Created → AwaitingPayment).
 	PaymentID *uuid.UUID
+	// SupplierOrderID links provider-engine's order (Paid → Processing).
+	SupplierOrderID *uuid.UUID
 }
 
 // Apply moves the order to c.To if the state machine allows it and returns
@@ -87,6 +117,10 @@ func (o *Order) Apply(c Change, now time.Time) (StatusChange, error) {
 	if c.PaymentID != nil {
 		id := *c.PaymentID
 		o.PaymentID = &id
+	}
+	if c.SupplierOrderID != nil {
+		id := *c.SupplierOrderID
+		o.ProviderRequestID = &id
 	}
 	h := StatusChange{OrderID: o.ID, From: &from, To: c.To, Actor: c.Actor, CreatedAt: now}
 	if c.Reason != "" {

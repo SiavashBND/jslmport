@@ -14,6 +14,7 @@ var allowed = map[[2]Status][]Actor{
 	{StatusAwaitingPayment, StatusPaid}:          {ActorSystem},
 	{StatusAwaitingPayment, StatusPaymentFailed}: {ActorSystem},
 	{StatusPaid, StatusProcessing}:               {ActorSystem},
+	{StatusPaid, StatusSupplierFailed}:           {ActorSystem}, // ADR-0013: refused before sending
 	{StatusProcessing, StatusCompleted}:          {ActorSystem},
 	{StatusProcessing, StatusSupplierFailed}:     {ActorSystem},
 	{StatusSupplierFailed, StatusProcessing}:     {ActorAdmin},
@@ -94,6 +95,7 @@ func TestHappyAndFailurePaths(t *testing.T) {
 		"payment failed": {StatusCreated, StatusAwaitingPayment, StatusPaymentFailed},
 		"refund":         {StatusCreated, StatusAwaitingPayment, StatusPaid, StatusProcessing, StatusSupplierFailed, StatusRefundPending, StatusRefunded},
 		"retry":          {StatusProcessing, StatusSupplierFailed, StatusProcessing, StatusCompleted},
+		"refused":        {StatusPaid, StatusSupplierFailed, StatusRefundPending, StatusRefunded},
 	}
 	for name, p := range paths {
 		for i := 1; i < len(p); i++ {

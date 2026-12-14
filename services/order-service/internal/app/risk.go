@@ -425,6 +425,10 @@ func (s *Service) RequestRefund(ctx context.Context, id uuid.UUID, a Admin, reas
 	if o.PaymentID == nil {
 		return RefundApproval{}, apperr.BusinessRule(CodeNoPayment, "order has no payment to refund")
 	}
+	if o.HeldReason != nil {
+		return RefundApproval{}, apperr.New(http.StatusConflict, CodeOrderHeld, "the order is held for review").
+			WithDetails(map[string]any{"reason": *o.HeldReason})
+	}
 	ra := RefundApproval{ID: uuid.Must(uuid.NewV7()), OrderID: id, RequestedBy: a.ID, Reason: reason, Status: "pending", CreatedAt: s.now()}
 	audit := s.audit(ctx, a, "refund.requested", "order", id.String(), reason, map[string]any{"status": o.Status}, ra)
 	if err := s.Repo.CreateRefundApproval(ctx, ra, audit); err != nil {
@@ -465,16 +469,7 @@ func (s *Service) DecideRefund(ctx context.Context, id uuid.UUID, a Admin, appro
 	reason := ra.Reason + " (approved by " + a.ID + ")"
 	o, err := s.transitionWith(ctx, id, nil,
 		domain.Change{To: domain.StatusRefundPending, Actor: domain.ActorAdmin, ActorID: a.ID, Reason: reason},
-		func(o domain.Order) ([]Event, error) {
-			if o.PaymentID == nil {
-				return nil, apperr.BusinessRule(CodeNoPayment, "order has no payment to refund")
-			}
-			ev, err := s.event(ctx, o, "RefundRequested", map[string]any{
-				"refund_ref": "refund-" + o.ID.String(), "order_id": o.ID, "payment_id": *o.PaymentID,
-				"user_id": o.UserID, "amount": o.PayAmount, "reason": ra.Reason, "actor": domain.ActorAdmin,
-			})
-			return []Event{ev}, err
-		},
+		s.refundEvent(ctx, ra.Reason, domain.ActorAdmin),
 		func(before, after domain.Order) SaveExtras {
 			return SaveExtras{
 				Audit: s.audit(ctx, a, "refund.approved", "order", id.String(), note,

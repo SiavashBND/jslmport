@@ -221,6 +221,18 @@ func (p *stubPayments) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "UNAUTHORIZED")
 		return
 	}
+	if r.Method == http.MethodGet && r.URL.Path == "/internal/v1/payments" {
+		// Reconciliation list (read-only).
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		items := []map[string]any{}
+		for _, it := range p.intents {
+			items = append(items, it)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": items, "next_cursor": nil})
+		return
+	}
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/internal/v1/payments/") {
 		id := strings.TrimPrefix(r.URL.Path, "/internal/v1/payments/")
 		p.mu.Lock()
@@ -259,6 +271,113 @@ func (p *stubPayments) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(it)
 }
 
+// stubProviders mimics provider-engine: submit is idempotent per order,
+// retry is checked with the caller's own bearer token.
+type stubProviders struct {
+	mu        sync.Mutex
+	orders    map[string]map[string]any // order_id -> supplier order
+	tokens    *stubIdentity
+	mode      atomic.Value // submit: accept | refuse | down | conflict | noprov
+	retryMode atomic.Value // retry: accept | forbidden | down | conflict
+	submits   atomic.Int32
+	keys      []string
+	retries   []struct{ bearer, key string }
+}
+
+func (p *stubProviders) str(v *atomic.Value, def string) string {
+	if s, ok := v.Load().(string); ok && s != "" {
+		return s
+	}
+	return def
+}
+
+func (p *stubProviders) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	w.Header().Set("Content-Type", "application/json")
+	if strings.HasSuffix(r.URL.Path, "/retry") {
+		p.mu.Lock()
+		p.retries = append(p.retries, struct{ bearer, key string }{bearer, r.Header.Get("Idempotency-Key")})
+		p.mu.Unlock()
+		if p.tokens.valid(bearer) {
+			// order-service's own account may not retry.
+			writeErr(w, 403, "FORBIDDEN")
+			return
+		}
+		switch p.str(&p.retryMode, "accept") {
+		case "forbidden":
+			writeErr(w, 403, "FORBIDDEN")
+		case "down":
+			writeErr(w, 503, "UNAVAILABLE")
+		case "conflict":
+			writeErr(w, 409, "SUPPLIER_ORDER_NOT_RETRYABLE")
+		default:
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/internal/v1/providers/orders/"), "/retry")
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			for _, so := range p.orders {
+				if so["id"] == id {
+					so["status"] = "accepted"
+					w.WriteHeader(202)
+					_ = json.NewEncoder(w).Encode(so)
+					return
+				}
+			}
+			writeErr(w, 404, "NOT_FOUND")
+		}
+		return
+	}
+	if !p.tokens.valid(bearer) {
+		writeErr(w, 401, "UNAUTHORIZED")
+		return
+	}
+	if r.Method == http.MethodGet {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		items := []map[string]any{}
+		for _, so := range p.orders {
+			items = append(items, so)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": items, "next_cursor": nil})
+		return
+	}
+	p.submits.Add(1)
+	switch p.str(&p.mode, "accept") {
+	case "down":
+		writeErr(w, 503, "UNAVAILABLE")
+		return
+	case "refuse":
+		writeErr(w, 422, "PRODUCT_UNAVAILABLE")
+		return
+	case "noprov":
+		writeErr(w, 422, "NO_PROVIDER_AVAILABLE")
+		return
+	case "conflict":
+		writeErr(w, 409, "IDEMPOTENCY_KEY_MISMATCH")
+		return
+	}
+	var in map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.keys = append(p.keys, r.Header.Get("Idempotency-Key"))
+	oid, _ := in["order_id"].(string)
+	so, ok := p.orders[oid]
+	if !ok {
+		so = map[string]any{"id": uuid.NewString(), "order_id": oid, "product_id": in["product_id"], "operator_code": "ROSHAN",
+			"face_value": in["face_value"], "status": "accepted", "provider_code": nil, "provider_reference": nil, "error": nil}
+		p.orders[oid] = so
+	}
+	w.WriteHeader(map[bool]int{true: 200, false: 202}[ok])
+	_ = json.NewEncoder(w).Encode(so)
+}
+
+// supplier returns the supplier order made for an order.
+func (p *stubProviders) supplier(orderID string) map[string]any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.orders[orderID]
+}
+
 // ---- environment ----------------------------------------------------------------
 
 type env struct {
@@ -269,6 +388,7 @@ type env struct {
 	clock    *atomic.Int64
 	pricing  *stubPricing
 	payments *stubPayments
+	provider *stubProviders
 	identity *stubIdentity
 	svc      *app.Service
 	contract *contracttest.Contract
@@ -303,6 +423,9 @@ func setup(t *testing.T) *env {
 	pay := &stubPayments{intents: map[string]map[string]any{}, tokens: ident}
 	paySrv := httptest.NewServer(pay)
 	t.Cleanup(paySrv.Close)
+	prov := &stubProviders{orders: map[string]map[string]any{}, tokens: ident}
+	provSrv := httptest.NewServer(prov)
+	t.Cleanup(provSrv.Close)
 
 	hc := httpclient.New(httpclient.Options{Timeout: 2 * time.Second, Retry: retry.Policy{MaxRetries: 0, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}})
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
@@ -314,6 +437,8 @@ func setup(t *testing.T) *env {
 		Pricing:          &clients.Pricing{BaseURL: prSrv.URL, HTTP: hc, Tokens: tokens},
 		Catalog:          &clients.Catalog{BaseURL: catSrv.URL, HTTP: hc},
 		Payments:         &clients.Payments{BaseURL: paySrv.URL, HTTP: hc, Tokens: tokens},
+		PaymentList:      &clients.Payments{BaseURL: paySrv.URL, HTTP: hc, Tokens: tokens},
+		Providers:        &clients.Providers{BaseURL: provSrv.URL, HTTP: hc, Tokens: tokens},
 		PaymentReturnURL: "https://app.test/payment-result?src=app",
 		Log:              log,
 		Now:              now,
@@ -331,7 +456,7 @@ func setup(t *testing.T) *env {
 	h.Routes(router)
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, pool: pool, key: key, clock: clock, pricing: pr, payments: pay, identity: ident, svc: svc,
+	return &env{t: t, srv: srv, pool: pool, key: key, clock: clock, pricing: pr, payments: pay, provider: prov, identity: ident, svc: svc,
 		contract: contracttest.Load(t, "order-service.yaml")}
 }
 

@@ -58,6 +58,10 @@ var transitions = map[edge][]Actor{
 	{StatusAwaitingPayment, StatusPaymentFailed}: {ActorSystem},
 	// Sent to provider-engine.
 	{StatusPaid, StatusProcessing}: {ActorSystem},
+	// provider-engine refused the order before anything was sent (product
+	// withdrawn, amount or operator differs from the catalog): the money is
+	// returned under the refund policy. Added in M1.7 (ADR-0013).
+	{StatusPaid, StatusSupplierFailed}: {ActorSystem},
 	// Supplier outcome.
 	{StatusProcessing, StatusCompleted}:      {ActorSystem},
 	{StatusProcessing, StatusSupplierFailed}: {ActorSystem},

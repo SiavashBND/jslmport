@@ -72,6 +72,13 @@ func (h *Handler) Routes(r chi.Router) {
 		r.With(auth.RequireScope(ScopeAdmin)).Get("/", h.listAudit)
 		r.With(auth.RequireScope(ScopeAdmin)).Get("/verify", h.verifyAudit)
 	})
+	// Three-way reconciliation: orders against payments and top-ups.
+	r.Route("/internal/v1/orders-reconciliation", func(r chi.Router) {
+		r.Use(auth.Middleware(h.Verifier, nil, auth.TypeService))
+		r.With(auth.RequireScope(ScopeRead, ScopeAdmin)).Get("/runs", h.recoRuns)
+		r.With(auth.RequireScope(ScopeRead, ScopeAdmin)).Get("/runs/{run}/mismatches", h.recoMismatches)
+		r.With(auth.RequireScope(ScopeAdmin)).Post("/run", h.reconcile)
+	})
 }
 
 func scopeBySubject(prefix string) func(r *http.Request) string {
@@ -95,15 +102,48 @@ type orderDTO struct {
 	ProviderRequestID *uuid.UUID             `json:"provider_request_id"`
 	FailureReason     *string                `json:"failure_reason"`
 	CorrelationID     string                 `json:"correlation_id"`
-	CreatedAt         time.Time              `json:"created_at"`
-	UpdatedAt         time.Time              `json:"updated_at"`
+	// UnderReview: held for a person or the top-up's result is not yet
+	// definitive. Nothing more happens to the order until it is resolved.
+	UnderReview bool       `json:"under_review"`
+	Review      *reviewDTO `json:"review,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// reviewDTO is the saga bookkeeping, shown to the admin panel only.
+type reviewDTO struct {
+	HeldReason       *string    `json:"held_reason"`
+	HeldAt           *time.Time `json:"held_at"`
+	SupplierReview   *string    `json:"supplier_review"`
+	SupplierReviewAt *time.Time `json:"supplier_review_at"`
+	DispatchAttempts int        `json:"dispatch_attempts"`
+	DispatchError    *string    `json:"dispatch_error"`
+	RetryPending     bool       `json:"retry_pending"`
+	RetryCount       int        `json:"retry_count"`
+}
+
+func utcPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }
 
 func toOrder(o domain.Order) orderDTO {
 	return orderDTO{ID: o.ID, OrderNo: o.OrderNo, UserID: o.UserID, Status: o.Status, ProductSnapshot: o.Product,
 		PriceSnapshot: o.Price, RecipientMSISDN: o.RecipientMSISDN, PayAmount: o.PayAmount, PaymentID: o.PaymentID,
 		ProviderRequestID: o.ProviderRequestID, FailureReason: o.FailureReason, CorrelationID: o.CorrelationID,
-		CreatedAt: o.CreatedAt.UTC(), UpdatedAt: o.UpdatedAt.UTC()}
+		UnderReview: o.HeldReason != nil || o.SupplierReview != nil,
+		CreatedAt:   o.CreatedAt.UTC(), UpdatedAt: o.UpdatedAt.UTC()}
+}
+
+func toOrderAdmin(o domain.Order) orderDTO {
+	d := toOrder(o)
+	d.Review = &reviewDTO{HeldReason: o.HeldReason, HeldAt: utcPtr(o.HeldAt), SupplierReview: o.SupplierReview,
+		SupplierReviewAt: utcPtr(o.SupplierReviewAt), DispatchAttempts: o.DispatchAttempts, DispatchError: o.DispatchError,
+		RetryPending: o.RetryPending, RetryCount: o.RetryCount}
+	return d
 }
 
 type entryDTO struct {
@@ -135,6 +175,14 @@ func userID(r *http.Request) (uuid.UUID, error) {
 		return uuid.Nil, apperr.Unauthorized("token subject is not a user")
 	}
 	return id, nil
+}
+
+func bearer(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+		return strings.TrimSpace(h[7:])
+	}
+	return ""
 }
 
 func orderID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -206,7 +254,7 @@ func listQuery(r *http.Request) (app.ListQuery, error) {
 	return q, nil
 }
 
-func (h *Handler) writePage(w http.ResponseWriter, r *http.Request, q app.ListQuery) {
+func (h *Handler) writePage(w http.ResponseWriter, r *http.Request, q app.ListQuery, dto func(domain.Order) orderDTO) {
 	items, next, err := h.Svc.List(r.Context(), q)
 	if err != nil {
 		apperr.Write(w, r, err)
@@ -214,7 +262,7 @@ func (h *Handler) writePage(w http.ResponseWriter, r *http.Request, q app.ListQu
 	}
 	out := make([]orderDTO, 0, len(items))
 	for _, o := range items {
-		out = append(out, toOrder(o))
+		out = append(out, dto(o))
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out, "next_cursor": encodeCursor(next)})
 }
@@ -265,7 +313,7 @@ func (h *Handler) listMine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.UserID = &uid
-	h.writePage(w, r, q)
+	h.writePage(w, r, q, toOrder)
 }
 
 func (h *Handler) getMine(w http.ResponseWriter, r *http.Request) {
@@ -371,7 +419,8 @@ func (h *Handler) listAll(w http.ResponseWriter, r *http.Request) {
 		q.UserID = &u
 	}
 	q.Stuck = v.Get("stuck") == "true"
-	h.writePage(w, r, q)
+	q.Held = v.Get("held") == "true"
+	h.writePage(w, r, q, toOrderAdmin)
 }
 
 func (h *Handler) getAny(w http.ResponseWriter, r *http.Request) {
@@ -384,7 +433,7 @@ func (h *Handler) getAny(w http.ResponseWriter, r *http.Request) {
 		apperr.Write(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, toOrder(o))
+	httpx.WriteJSON(w, http.StatusOK, toOrderAdmin(o))
 }
 
 func (h *Handler) timelineAny(w http.ResponseWriter, r *http.Request) { h.timeline(w, r, nil) }
@@ -401,8 +450,13 @@ func readAdminAction(w http.ResponseWriter, r *http.Request) (adminAction, bool)
 		return in, false
 	}
 	bad := map[string]any{}
-	if strings.TrimSpace(in.AdminID) == "" {
+	switch id := strings.TrimSpace(in.AdminID); {
+	case id == "":
 		bad["admin_id"] = "required"
+	case strings.EqualFold(id, "system") || len(id) > 100:
+		// "system" is the saga's own actor: no person may pose as it
+		// (it would, for example, let one admin approve a refund alone).
+		bad["admin_id"] = "reserved or too long"
 	}
 	if n := len([]rune(strings.TrimSpace(in.Reason))); n < 3 || n > 500 {
 		bad["reason"] = "3..500 characters"
@@ -438,7 +492,7 @@ func (h *Handler) adminDo(w http.ResponseWriter, r *http.Request, do func(id uui
 		apperr.Write(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, toOrder(o))
+	httpx.WriteJSON(w, http.StatusOK, toOrderAdmin(o))
 }
 
 func (h *Handler) cancelAdmin(w http.ResponseWriter, r *http.Request) {
@@ -449,7 +503,9 @@ func (h *Handler) cancelAdmin(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) retry(w http.ResponseWriter, r *http.Request) {
 	h.adminDo(w, r, func(id uuid.UUID, a app.Admin, reason string) (domain.Order, error) {
-		return h.Svc.Retry(r.Context(), id, a, reason)
+		// The admin panel's own token is passed on: provider-engine checks
+		// that the caller may retry, not order-service's account.
+		return h.Svc.Retry(r.Context(), id, a, reason, bearer(r))
 	})
 }
 
@@ -485,7 +541,7 @@ func (h *Handler) refundDecide(w http.ResponseWriter, r *http.Request, approve b
 		apperr.Write(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"order": toOrder(o), "refund_request": ra})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"order": toOrderAdmin(o), "refund_request": ra})
 }
 
 func (h *Handler) refundApprove(w http.ResponseWriter, r *http.Request) { h.refundDecide(w, r, true) }
@@ -508,8 +564,13 @@ func (h *Handler) setBlock(w http.ResponseWriter, r *http.Request, block bool) {
 		return
 	}
 	bad := map[string]any{}
-	if strings.TrimSpace(in.AdminID) == "" {
+	switch id := strings.TrimSpace(in.AdminID); {
+	case id == "":
 		bad["admin_id"] = "required"
+	case strings.EqualFold(id, "system") || len(id) > 100:
+		// "system" is the saga's own actor: no person may pose as it
+		// (it would, for example, let one admin approve a refund alone).
+		bad["admin_id"] = "reserved or too long"
 	}
 	if n := len([]rune(strings.TrimSpace(in.Reason))); n < 3 || n > 500 {
 		bad["reason"] = "3..500 characters"
@@ -612,4 +673,59 @@ func (h *Handler) verifyAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
+// ---- reconciliation -----------------------------------------------------------------
+
+func (h *Handler) recoRuns(w http.ResponseWriter, r *http.Request) {
+	items, err := h.Svc.Runs(r.Context(), 50)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	if items == nil {
+		items = []app.RecoRun{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) recoMismatches(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "run"), 10, 64)
+	if err != nil {
+		apperr.Write(w, r, apperr.Validation("invalid run id", map[string]any{"run": "must be an integer"}))
+		return
+	}
+	items, err := h.Svc.RunMismatches(r.Context(), id)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	if items == nil {
+		items = []app.Mismatch{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// reconcile runs a manual three-way reconciliation (admin). Read-only
+// towards payment-service and provider-engine.
+func (h *Handler) reconcile(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		From    time.Time `json:"from"`
+		To      time.Time `json:"to"`
+		AdminID string    `json:"admin_id"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	if id := strings.TrimSpace(in.AdminID); id == "" || strings.EqualFold(id, "system") || len(id) > 100 {
+		apperr.Write(w, r, apperr.Validation("invalid admin_id", map[string]any{"admin_id": "required, not reserved"}))
+		return
+	}
+	run, err := h.Svc.Reconcile(r.Context(), in.From.UTC(), in.To.UTC(), "manual", strings.TrimSpace(in.AdminID))
+	if err != nil && run.ID == 0 {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, run)
 }

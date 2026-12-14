@@ -47,7 +47,7 @@ func (r *Repo) RecordRisk(ctx context.Context, e app.RiskEvent) error {
 	if e.RecipientMSISDN != "" {
 		msisdn = &e.RecipientMSISDN
 	}
-	_, err = r.pool.Exec(ctx, `INSERT INTO risk_events (rule, user_id, recipient_msisdn, order_id, details, created_at)
+	_, err = pgxutil.DB(ctx, r.pool).Exec(ctx, `INSERT INTO risk_events (rule, user_id, recipient_msisdn, order_id, details, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6)`, e.Rule, e.UserID, msisdn, e.OrderID, details, e.CreatedAt)
 	return err
 }
@@ -216,7 +216,7 @@ func (r *Repo) CreateRefundApproval(ctx context.Context, ra app.RefundApproval, 
 
 func (r *Repo) PendingRefundApproval(ctx context.Context, orderID uuid.UUID) (*app.RefundApproval, error) {
 	var ra app.RefundApproval
-	err := r.pool.QueryRow(ctx, `SELECT `+approvalCols+` FROM refund_approvals WHERE order_id = $1 AND status = 'pending'`, orderID).
+	err := pgxutil.DB(ctx, r.pool).QueryRow(ctx, `SELECT `+approvalCols+` FROM refund_approvals WHERE order_id = $1 AND status = 'pending'`, orderID).
 		Scan(&ra.ID, &ra.OrderID, &ra.RequestedBy, &ra.Reason, &ra.Status, &ra.DecidedBy, &ra.DecisionNote, &ra.CreatedAt, &ra.DecidedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
