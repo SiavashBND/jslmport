@@ -105,6 +105,24 @@ Migration `0002_review_and_guards` ([ADR-0011](../architecture/adr-0011-fraud-co
 
 ایندکس (`recipient_msisdn`, `created_at`) برای سقف‌های شماره مقصد اضافه شده است.
 
+## orders و payment — Saga (migrationهای `0003`، M1.7)
+
+orders (`0003_saga`):
+- ستون‌های تازه `orders`:
+  - `held_reason` / `held_at`: توقف برای بررسی. CHECK: هر دو با هم پر یا خالی.
+  - `supplier_review` / `supplier_review_at`: `unknown` | `needs_review`.
+  - `dispatch_attempts` / `next_dispatch_at` / `dispatch_error`: dispatcher.
+  - `retry_pending` / `retry_count`.
+- ایندکس‌ها: `orders_dispatch_idx` (سفارش‌های Paid آماده ارسال)، `orders_held_idx`، `orders_created_asc_idx` (تطبیق).
+- `reconciliation_runs` و `reconciliation_mismatches` (فقط افزودنی با trigger، حتی TRUNCATE):
+  - مقایسه سه‌طرفه سفارش، پرداخت و شارژ
+  - `severity`: `critical` | `warning`
+  - وضعیت هر سه طرف در jsonb، **بدون شماره مقصد**
+
+payment (`0003_refund_queue_and_reconciliation`):
+- ستون‌های تازه `refunds`: `requested_by` (`admin_api` | `order_event`)، `attempts`، `next_attempt_at`، `last_error` (صف ارسال به بانک).
+- `reconciliation_runs` و `reconciliation_mismatches` (فقط افزودنی): اختلاف پرداخت‌های ما با استعلام بانک.
+
 ## provider (M1.6)
 
 | جدول | توضیح |

@@ -106,3 +106,62 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "{{ $labels.provider }}: more than 5 rejected supplier callbacks in 10 minutes"
+  # Saga (ADR-0013): order ↔ payment ↔ top-up. Every critical one needs a person.
+  - name: saga
+    rules:
+      - alert: OrderHeldForReview
+        expr: sum by (reason) (increase(order_held_total[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "An order was held for review ({{ $labels.reason }}): payment or top-up does not match the order"
+      - alert: SagaCriticalInconsistency
+        expr: sum by (kind) (increase(order_saga_critical_total[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Order saga inconsistency: {{ $labels.kind }} (for example a top-up after the order was declared failed)"
+      - alert: SagaEventsRejected
+        expr: sum by (event_type, outcome) (increase(order_saga_events_total{outcome=~"rejected|unknown_order"}[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "order-service rejected {{ $labels.event_type }} ({{ $labels.outcome }}): forged or misrouted event, see the DLQ"
+      - alert: DispatchFailing
+        expr: sum(increase(order_dispatch_failures_total{kind="transient"}[10m])) > 10
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Paid orders cannot be handed to provider-engine (retrying with backoff)"
+      - alert: RefundWaitingForApproval
+        expr: sum(increase(order_refund_decisions_total{decision="needs_approval"}[1h])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "A refund is waiting for an admin's approval"
+      - alert: RefundRequestRejected
+        expr: sum(increase(payment_refund_requests_total{result="rejected"}[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "payment-service refused a refund request (over-refund, wrong payment or forged): check it"
+      - alert: RefundPendingTooLong
+        expr: payment_refund_oldest_pending_seconds > 6 * 3600
+        labels: { severity: critical }
+        annotations:
+          summary: "A refund has not been confirmed by the bank for more than 6 hours"
+      - alert: BankReconciliationMismatch
+        expr: sum by (kind) (increase(payment_reconciliation_mismatches_total[1h])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Bank reconciliation found a difference ({{ $labels.kind }})"
+      - alert: BankReconciliationNotRun
+        expr: (time() - payment_reconciliation_last_run_timestamp_seconds > 26 * 3600) and payment_reconciliation_last_run_timestamp_seconds > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Nightly bank reconciliation has not finished for more than 26 hours"
+      - alert: OrderReconciliationMismatch
+        expr: sum by (kind, severity) (increase(order_reconciliation_mismatches_total[1h])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Three-way reconciliation (bank, orders, supplier) found {{ $labels.kind }} ({{ $labels.severity }})"
+      - alert: OrderReconciliationNotRun
+        expr: (time() - order_reconciliation_last_run_timestamp_seconds > 26 * 3600) and order_reconciliation_last_run_timestamp_seconds > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Nightly three-way reconciliation has not finished for more than 26 hours"

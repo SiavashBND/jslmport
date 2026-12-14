@@ -126,7 +126,7 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
 - قیمت و محصول هنگام ثبت snapshot می‌شوند و تغییر نرخ ارز آن‌ها را عوض نمی‌کند.
 - لغو فقط در `Created` و `AwaitingPayment`. سفارش پرداخت‌نشده بعد از ۳۰ دقیقه خودکار لغو می‌شود.
 - هر انتقال در یک تراکنش: به‌روزرسانی سفارش (با `version`) + ردیف تاریخچه + رویداد در outbox. همه رویدادهای یک سفارش یک `correlation_id` دارند.
-- داخلی (توکن سرویس): فهرست/جزئیات/timeline با `orders:read`؛ لغو ادمین با `orders:write`؛ `retry` (SupplierFailed → Processing) و `refund` (SupplierFailed → RefundPending + رویداد `RefundRequested`) فقط با `admin` و `Idempotency-Key`. `?stuck=true`: سفارش‌های `Processing` بیش از ۱۰ دقیقه و `SupplierFailed`.
+- داخلی (توکن سرویس): فهرست/جزئیات/timeline با `orders:read`؛ لغو ادمین با `orders:write`؛ `retry` (SupplierFailed → Processing و سپس retry در provider-engine با **توکن خودِ مدیر**) و `refund` (درخواست دو نفره) فقط با `admin` و `Idempotency-Key`. `?stuck=true`: سفارش‌های منتظر یک شخص (`SupplierFailed`، متوقف، شارژ در حال بررسی) یا `Paid`/`Processing`/`RefundPending` بیش از `STUCK_AFTER`. `?held=true`: فقط سفارش‌های متوقف.
 - `POST /api/v1/orders/{id}/pay` (با `Idempotency-Key`) پرداخت سفارش را در payment-service باز می‌کند، سفارش را به `AwaitingPayment` می‌برد و `{payment_id, redirect_url}` برمی‌گرداند. تکرار آن همان پرداخت را برمی‌گرداند. اگر پرداخت قبلاً بسته شده باشد: 422 `PAYMENT_CLOSED`.
 
 | کد خطا | HTTP | معنی |
@@ -153,6 +153,24 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
   - `GET|POST /internal/v1/risk/blocks` و `POST /internal/v1/risk/blocks/unblock` (`kind`: `user` | `msisdn`، با دلیل)
   - `GET /internal/v1/risk/events`: رد شدن‌ها و تعارض‌های پرداخت
 - ثبت اکشن‌های مدیر: `GET /internal/v1/audit` (فقط افزودنی، زنجیره هش) و `GET /internal/v1/audit/verify` (`{ok, checked, problem?}`).
+- `admin_id` حداکثر ۱۰۰ نویسه است و مقدار `system` (رزرو برای خود سیستم) در هیچ اکشنی پذیرفته نمی‌شود.
+
+**Saga (M1.7)** ([ADR-0013](../architecture/adr-0013-order-saga.md)):
+- سفارش‌ها با رویدادها جلو می‌روند:
+  - `PaymentSucceeded` ← `Paid` ← dispatcher ← `Processing` ← `SupplierOrderSucceeded` ← `Completed`
+  - `SupplierOrderFailed` ← `SupplierFailed` ← سیاست بازپرداخت
+  - `RefundCompleted` ← `Refunded`
+- پاسخ سفارش دو فیلد تازه دارد:
+  - `under_review` (برای کاربر هم): سفارش متوقف است یا نتیجه شارژ هنوز قطعی نیست.
+  - `review` (فقط API داخلی): `held_reason`، `supplier_review`، `dispatch_attempts`، `dispatch_error`، `retry_pending`، `retry_count`.
+- **بازپرداخت بعد از شکست قطعی:** تا `AUTO_REFUND_MAX_TOMAN` خودکار انجام می‌شود (audit `refund.automatic`). بالاتر از آن یک درخواست با `requested_by=system` ساخته می‌شود (audit `refund.requested`) که یک مدیر تأیید یا رد می‌کند.
+- **تطبیق سه‌طرفه:** `GET /internal/v1/orders-reconciliation/runs`، `GET …/runs/{run}/mismatches` (`orders:read` یا `admin`) و `POST …/run` (`admin`، `{from, to, admin_id}`).
+
+| کد خطا | HTTP | معنی |
+|---|---|---|
+| `ORDER_HELD_FOR_REVIEW` | 409 | سفارش متوقف است (پرداخت یا شارژ با سفارش نمی‌خواند)؛ هیچ اکشنی تا حل آن |
+| `REFUND_APPROVAL_PENDING` | 409 | درخواست بازپرداخت باز است؛ قبل از retry آن را رد کنید |
+| `RETRY_NOT_CONFIRMED` | 503 | provider-engine پاسخ نداد؛ سفارش در `Processing` با `retry_pending` است؛ دوباره retry کنید (همان کلید، هرگز دو شارژ) |
 
 ## payment-service (M1.5)
 
@@ -168,7 +186,12 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
   - `GET /internal/v1/payments/{id}`: پرداخت به‌همراه بازپرداخت‌هایش.
   - `POST /internal/v1/payments/{id}/refund` با `payments:refund` یا `admin` و `Idempotency-Key`. این کلید مرجع بازپرداخت است.
 - مبلغ فقط IRR است. مهلت پرداخت ۲۰ دقیقه است (`PAYMENT_TTL`، کمتر از لغو ۳۰ دقیقه‌ای سفارش). job verify هر دقیقه پرداخت‌هایی را که ۱۵ دقیقه بی‌خبر مانده‌اند بررسی می‌کند.
-- رویدادها: `PaymentSucceeded`، `PaymentFailed` (`reason`: `declined` / `cancelled_by_user` / `verify_failed` / `expired`)، `RefundCompleted`. همه با `correlation_id` همان سفارش منتشر می‌شوند. مصرف آن‌ها در order-service در M1.7 اضافه می‌شود.
+- رویدادها: `PaymentSucceeded`، `PaymentFailed` (`reason`: `declined` / `cancelled_by_user` / `verify_failed` / `expired`)، `RefundCompleted`. همه با `correlation_id` همان سفارش منتشر می‌شوند و order-service آن‌ها را مصرف می‌کند (M1.7).
+- **بازپرداخت از رویداد (M1.7):** `RefundRequested` (فقط از order-service) در همان تراکنش رویداد در صف `refunds` قرار می‌گیرد و worker آن را با مرجع `refund_ref` به بانک می‌فرستد. اگر بانک در دسترس نباشد، دوباره تلاش می‌کند: ۱ دقیقه، دوبرابرشونده تا ۱ ساعت. درخواست نادرست رد و هشدار داده می‌شود: پرداخت، کاربر یا ارز دیگر، یا بیش از مبلغ.
+- **تطبیق بانک (M1.7)، فقط‌خواندنی و شبانه با `Inquire` درگاه:**
+  - `GET /internal/v1/payments?created_from&created_to` (`payments:read`)
+  - `GET /internal/v1/payments/reconciliation/runs`، `…/runs/{run}/mismatches`
+  - `POST …/reconciliation/run` (`admin`)
 
 | کد خطا | HTTP | معنی |
 |---|---|---|
@@ -205,6 +228,8 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
     - `GET …/runs/{id}/mismatches`
     - `POST …/reconciliation/run` (`admin`، بازه حداکثر ۳۱ روز)
 - **عمومی:** `POST /api/v1/providers/{provider}/callbacks`. امضای HMAC و IP بررسی می‌شود. callback فقط استعلام را جلو می‌اندازد.
+- `GET /internal/v1/providers/orders?created_from&created_to` (`providers:read`): فهرست برای تطبیق سه‌طرفه، بدون شماره مقصد (M1.7).
+- رویداد `SupplierOrderUnderReview` (M1.7): وقتی نتیجه نامعلوم یا نیازمند بررسی می‌شود منتشر می‌شود، تا order-service سفارش را «در حال بررسی» نشان دهد.
 - **وضعیت سفارش:** `accepted` ← `processing` / `unknown` ← `succeeded` / `failed` / `needs_review`.
   - `unknown` یعنی در حال بررسی: نه ارسال دوباره، نه retry، نه بازپرداخت.
 
