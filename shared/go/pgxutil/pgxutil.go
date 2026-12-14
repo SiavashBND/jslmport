@@ -42,9 +42,37 @@ type TxBeginner interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
+type txKey struct{}
+
+// ContextWithTx makes WithTx and DB join tx: work done under the returned
+// context commits or rolls back together with tx (WithTx opens a savepoint).
+// Event consumers use it so a handler's writes and the processed_events row
+// are one transaction.
+func ContextWithTx(ctx context.Context, tx pgx.Tx) context.Context {
+	return context.WithValue(ctx, txKey{}, tx)
+}
+
+func txFrom(ctx context.Context) pgx.Tx {
+	tx, _ := ctx.Value(txKey{}).(pgx.Tx)
+	return tx
+}
+
+// DB returns the transaction carried by ctx, or db when there is none. Reads
+// that must see the caller's uncommitted writes go through it.
+func DB(ctx context.Context, db DBTX) DBTX {
+	if tx := txFrom(ctx); tx != nil {
+		return tx
+	}
+	return db
+}
+
 // WithTx runs fn in a transaction, committing on nil error and rolling back
-// otherwise (including panics).
+// otherwise (including panics). When ctx carries a transaction
+// (ContextWithTx), fn runs in a savepoint of it instead.
 func WithTx(ctx context.Context, db TxBeginner, fn func(tx pgx.Tx) error) (err error) {
+	if outer := txFrom(ctx); outer != nil {
+		db = outer
+	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return err

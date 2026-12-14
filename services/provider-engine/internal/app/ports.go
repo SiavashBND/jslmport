@@ -149,6 +149,8 @@ type Repository interface {
 	// Getters return nil, nil when absent.
 	GetOrder(ctx context.Context, id uuid.UUID) (*domain.Order, error)
 	GetOrderByOrderID(ctx context.Context, orderID uuid.UUID) (*domain.Order, error)
+	// ListOrders pages supplier orders created in [from, to) by (created_at, id).
+	ListOrders(ctx context.Context, from, to time.Time, after *Cursor, limit int) ([]domain.Order, error)
 	Requests(ctx context.Context, supplierOrderID uuid.UUID) ([]domain.Request, error)
 	GetRequestByRef(ctx context.Context, ref string) (*domain.Request, error)
 	// AddRequest stores a manual retry: the order (optimistic lock) and the
@@ -179,4 +181,10 @@ type Repository interface {
 	FinishRun(ctx context.Context, id int64, checked, mismatches, errs int, at time.Time) error
 	Runs(ctx context.Context, limit int) ([]RecoRun, error)
 	Mismatches(ctx context.Context, runID int64) ([]Mismatch, error)
+}
+
+// Cursor is the position after the last item of a page (oldest first).
+type Cursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
 }

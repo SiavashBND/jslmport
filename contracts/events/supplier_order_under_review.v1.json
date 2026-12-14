@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.platform.local/events/supplier_order_under_review.v1.json",
+  "title": "SupplierOrderUnderReview v1",
+  "description": "Producer: provider-engine. Routing key: provider.supplier_order_under_review. The top-up outcome is not final (unknown) or differs from the order (needs_review): no re-send and no refund until it is resolved.",
+  "x-routing-key": "provider.supplier_order_under_review",
+  "x-producer": "provider-engine",
+  "x-consumers": [
+    "order"
+  ],
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "SupplierOrderUnderReview"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "provider-engine"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "supplier_order_id",
+        "order_id",
+        "provider_code",
+        "reason",
+        "since"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "supplier_order_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "order_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "provider_code": {
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "unknown",
+            "needs_review"
+          ]
+        },
+        "since": {
+          "$ref": "common.json#/$defs/timestamp"
+        },
+        "error": {
+          "$ref": "common.json#/$defs/provider_error"
+        }
+      }
+    }
+  }
+}

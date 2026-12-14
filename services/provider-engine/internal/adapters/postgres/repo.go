@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -168,6 +169,22 @@ func (r *Repo) GetOrder(ctx context.Context, id uuid.UUID) (*domain.Order, error
 
 func (r *Repo) GetOrderByOrderID(ctx context.Context, orderID uuid.UUID) (*domain.Order, error) {
 	return r.oneOrder(ctx, `order_id = $1`, orderID)
+}
+
+func (r *Repo) ListOrders(ctx context.Context, from, to time.Time, after *app.Cursor, limit int) ([]domain.Order, error) {
+	q := `SELECT ` + orderCols + ` FROM supplier_orders WHERE created_at >= $1 AND created_at < $2`
+	args := []any{from, to}
+	if after != nil {
+		q += ` AND (created_at, id) > ($3, $4)`
+		args = append(args, after.CreatedAt, after.ID)
+	}
+	args = append(args, limit)
+	q += fmt.Sprintf(` ORDER BY created_at, id LIMIT $%d`, len(args))
+	rows, err := r.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Order, error) { return scanOrder(row) })
 }
 
 func (r *Repo) requests(ctx context.Context, q string, args ...any) ([]domain.Request, error) {

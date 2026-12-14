@@ -42,6 +42,34 @@ tags:
   - name: ops
 paths:
   /internal/v1/providers/orders:
+    get:
+      operationId: listSupplierOrders
+      summary: List supplier orders created in a window (reconciliation)
+      description: |
+        Oldest first, keyset-paginated. Recipient numbers are not returned.
+        The window is at most 31 days. Scope providers:read.
+      tags: [providers-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: created_from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: created_to, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 500 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/SupplierOrder' } }
+                  next_cursor: { type: [string, 'null'] }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
     post:
       operationId: createSupplierOrder
       summary: Submit a top-up (order-service)

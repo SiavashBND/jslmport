@@ -32,7 +32,9 @@ CREATE TABLE IF NOT EXISTS processed_events (
 `
 
 // Handler processes one event inside the transaction that also records it
-// in processed_events. Returning an error rolls both back.
+// in processed_events. Returning an error rolls both back. ctx carries the
+// transaction (pgxutil.ContextWithTx), so repositories that use
+// pgxutil.WithTx / pgxutil.DB join it.
 type Handler func(ctx context.Context, tx pgx.Tx, env events.Envelope) error
 
 // PermanentError marks a failure that retries cannot fix; the message goes
@@ -164,7 +166,7 @@ func (c *Consumer) handle(ctx context.Context, ch *amqp.Channel, d amqp.Delivery
 			duplicate = true
 			return nil
 		}
-		return c.Handler(ctx, tx, env)
+		return c.Handler(pgxutil.ContextWithTx(ctx, tx), tx, env)
 	})
 	log := c.Logger.With("queue", c.Queue.Name, "event_type", env.EventType, "event_id", env.EventID.String())
 	switch {

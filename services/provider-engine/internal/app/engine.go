@@ -349,6 +349,31 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (domain.Order, []domain
 	return *o, reqs, err
 }
 
+// MaxListWindow bounds one listing (reconciliation reads a day at a time).
+const MaxListWindow = 31 * 24 * time.Hour
+
+// List pages supplier orders created in [from, to) for reconciliation.
+// Recipient numbers are not part of the answer (see toOrder).
+func (s *Service) List(ctx context.Context, from, to time.Time, after *Cursor, limit int) ([]domain.Order, *Cursor, error) {
+	if !from.Before(to) || to.Sub(from) > MaxListWindow {
+		return nil, nil, apperr.Validation("invalid window", map[string]any{"to": "must be after from, at most 31 days"})
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	items, err := s.Repo.ListOrders(ctx, from, to, after, limit+1)
+	if err != nil {
+		return nil, nil, err
+	}
+	var next *Cursor
+	if len(items) > limit {
+		items = items[:limit]
+		last := items[limit-1]
+		next = &Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
+	}
+	return items, next, nil
+}
+
 func (s *Service) Products(ctx context.Context, code string) ([]ProviderProduct, error) {
 	p, ok := s.Providers[code]
 	if !ok {

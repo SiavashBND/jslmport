@@ -196,6 +196,21 @@ func (s *Service) save(ctx context.Context, o domain.Order, r domain.Request, pr
 		evs = append(evs, ev)
 		s.Log.InfoContext(ctx, "top-up succeeded", "request_ref", r.RequestRef, "provider", r.ProviderCode,
 			"msisdn", mask.Phone(o.RecipientMSISDN))
+	case domain.OrderUnknown, domain.OrderNeedsReview:
+		// The order is under review: no re-send and no refund until the
+		// answer is final. order-service shows it and tells the buyer.
+		p := map[string]any{
+			"supplier_order_id": o.ID, "order_id": o.OrderID, "provider_code": r.ProviderCode,
+			"reason": string(status), "since": r.UpdatedAt,
+		}
+		if r.Error != nil {
+			p["error"] = *r.Error
+		}
+		ev, err := s.event(ctx, o, "SupplierOrderUnderReview", p)
+		if err != nil {
+			return err
+		}
+		evs = append(evs, ev)
 	case domain.OrderFailed:
 		reqs, err := s.Repo.Requests(ctx, o.ID)
 		if err != nil {

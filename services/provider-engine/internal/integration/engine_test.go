@@ -532,8 +532,8 @@ func TestAttackWrongDeliveredAmountHeldForReview(t *testing.T) {
 	if o["status"] != "needs_review" || attempts(o)[0]["status"] != "needs_review" {
 		t.Fatalf("%v", o)
 	}
-	if got := types(e.events(id)); got != "SupplierOrderCreated" {
-		t.Fatalf("events %s (no success or failure may be announced)", got)
+	if got := types(e.events(id)); got != "SupplierOrderCreated,SupplierOrderUnderReview" {
+		t.Fatalf("events %s (only 'under review' may be announced, no success or failure)", got)
 	}
 	r := e.json("POST", "/internal/v1/providers/orders/"+id+"/retry", e.adminTok,
 		map[string]any{"admin_id": "ops-1", "reason": "try again"}, key(uuid.NewString()))
@@ -617,8 +617,8 @@ func TestAttackUnknownIsNeverResentNorFailed(t *testing.T) {
 	if o["status"] != "unknown" || attempts(o)[0]["status"] != "unknown" {
 		t.Fatalf("%v", o)
 	}
-	if got := types(e.events(id)); got != "SupplierOrderCreated" {
-		t.Fatalf("events %s (unknown must announce nothing)", got)
+	if got := types(e.events(id)); got != "SupplierOrderCreated,SupplierOrderUnderReview" {
+		t.Fatalf("events %s (unknown announces only 'under review')", got)
 	}
 	e.dispatch()
 	r := e.json("POST", "/internal/v1/providers/orders/"+id+"/retry", e.adminTok,
@@ -639,7 +639,7 @@ func TestAttackUnknownIsNeverResentNorFailed(t *testing.T) {
 	if n := e.sentToSupplier(order); n != 1 {
 		t.Fatalf("%d top-ups", n)
 	}
-	if got := types(e.events(id)); got != "SupplierOrderCreated,SupplierOrderSucceeded" {
+	if got := types(e.events(id)); got != "SupplierOrderCreated,SupplierOrderUnderReview,SupplierOrderSucceeded" {
 		t.Fatalf("events %s", got)
 	}
 }
@@ -654,7 +654,7 @@ func TestUnknownResolvedAsFailure(t *testing.T) {
 	if o["status"] != "failed" || o["error"].(map[string]any)["code"] != "INSUFFICIENT_PROVIDER_BALANCE" {
 		t.Fatalf("%v", o)
 	}
-	if got := types(e.events(id)); got != "SupplierOrderCreated,SupplierOrderFailed" {
+	if got := types(e.events(id)); got != "SupplierOrderCreated,SupplierOrderUnderReview,SupplierOrderFailed" {
 		t.Fatalf("events %s", got)
 	}
 }
@@ -928,5 +928,52 @@ func TestLeastPrivilege(t *testing.T) {
 	}
 	if r := e.json("POST", "/internal/v1/providers/orders/"+id+"/recheck", e.adminTok, nil); r.code != 200 {
 		t.Fatalf("recheck: %d %v", r.code, r.body)
+	}
+}
+
+// Reconciliation reads supplier orders page by page; numbers never leave.
+func TestListForReconciliation(t *testing.T) {
+	e := setup(t)
+	from := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	want := map[string]bool{}
+	for _, s := range []string{"6101", "6102", "6103"} {
+		_, id := e.submit(s)
+		want[id] = true
+	}
+	to := time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
+	got := map[string]bool{}
+	cursor := ""
+	for pages := 0; ; pages++ {
+		if pages > 3 {
+			t.Fatal("paging does not end")
+		}
+		path := "/internal/v1/providers/orders?limit=2&created_from=" + from + "&created_to=" + to
+		if cursor != "" {
+			path += "&cursor=" + cursor
+		}
+		r := e.json("GET", path, e.token("order-service", "providers:read"), nil)
+		if r.code != 200 {
+			t.Fatalf("list: %d %v", r.code, r.body)
+		}
+		raw, _ := json.Marshal(r.body)
+		if strings.Contains(string(raw), "+937") {
+			t.Fatalf("recipient number leaked: %s", raw)
+		}
+		for _, it := range r.body["items"].([]any) {
+			got[it.(map[string]any)["id"].(string)] = true
+		}
+		next, _ := r.body["next_cursor"].(string)
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	for id := range want {
+		if !got[id] {
+			t.Fatalf("order %s missing from listing %v", id, got)
+		}
+	}
+	if r := e.json("GET", "/internal/v1/providers/orders?created_from="+to+"&created_to="+from, e.orderTok, nil); r.code != 400 {
+		t.Fatalf("reversed window: %d", r.code)
 	}
 }

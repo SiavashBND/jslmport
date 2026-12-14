@@ -22,6 +22,7 @@ transactional outbox. Consumers must be idempotent (`processed_events`).
 | `SupplierOrderCreated` | provider-engine | `provider.supplier_order_created` | order | [`supplier_order_created.v1.json`](supplier_order_created.v1.json) |
 | `SupplierOrderSucceeded` | provider-engine | `provider.supplier_order_succeeded` | order | [`supplier_order_succeeded.v1.json`](supplier_order_succeeded.v1.json) |
 | `SupplierOrderFailed` | provider-engine | `provider.supplier_order_failed` | order | [`supplier_order_failed.v1.json`](supplier_order_failed.v1.json) |
+| `SupplierOrderUnderReview` | provider-engine | `provider.supplier_order_under_review` | order | [`supplier_order_under_review.v1.json`](supplier_order_under_review.v1.json) |
 | `OrderCompleted` | order-service | `order.order_completed` | notification | [`order_completed.v1.json`](order_completed.v1.json) |
 | `RefundRequested` | order-service | `order.refund_requested` | payment | [`refund_requested.v1.json`](refund_requested.v1.json) |
 | `RefundCompleted` | payment-service | `payment.refund_completed` | order, notification | [`refund_completed.v1.json`](refund_completed.v1.json) |

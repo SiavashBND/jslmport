@@ -2,8 +2,11 @@
 package http
 
 import (
+	"encoding/base64"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -43,6 +46,7 @@ func (h *Handler) Routes(r chi.Router) {
 		}})
 		read := auth.RequireScope(ScopeRead, ScopeWrite, ScopeAdmin)
 		r.With(auth.RequireScope(ScopeWrite), idem).Post("/orders", h.submit)
+		r.With(read).Get("/orders", h.list)
 		r.With(read).Get("/orders/{id}", h.get)
 		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/orders/{id}/retry", h.retry)
 		r.With(auth.RequireScope(ScopeAdmin)).Post("/orders/{id}/recheck", h.recheck)
@@ -157,6 +161,76 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, toOrder(o, reqs))
+}
+
+// list pages supplier orders created in [created_from, created_to) for
+// reconciliation (oldest first).
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	bad := map[string]any{}
+	from, err := time.Parse(time.RFC3339, q.Get("created_from"))
+	if err != nil {
+		bad["created_from"] = "RFC 3339 time required"
+	}
+	to, err := time.Parse(time.RFC3339, q.Get("created_to"))
+	if err != nil {
+		bad["created_to"] = "RFC 3339 time required"
+	}
+	limit := 0
+	if v := q.Get("limit"); v != "" {
+		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > 500 {
+			bad["limit"] = "1..500"
+		}
+	}
+	after, err := decodeCursor(q.Get("cursor"))
+	if err != nil {
+		bad["cursor"] = "invalid"
+	}
+	if len(bad) > 0 {
+		apperr.Write(w, r, apperr.Validation("invalid query", bad))
+		return
+	}
+	items, next, err := h.Svc.List(r.Context(), from, to, after, limit)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	out := make([]orderDTO, 0, len(items))
+	for _, o := range items {
+		out = append(out, toOrder(o, nil))
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out, "next_cursor": encodeCursor(next)})
+}
+
+func encodeCursor(c *app.Cursor) *string {
+	if c == nil {
+		return nil
+	}
+	s := base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(c.CreatedAt.UnixMicro(), 10) + "|" + c.ID.String()))
+	return &s
+}
+
+func decodeCursor(s string) (*app.Cursor, error) {
+	if s == "" {
+		return nil, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return nil, err
+	}
+	ts, id, ok := strings.Cut(string(b), "|")
+	if !ok {
+		return nil, errors.New("invalid cursor")
+	}
+	us, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	u, err := uuid.Parse(id)
+	if err != nil {
+		return nil, err
+	}
+	return &app.Cursor{CreatedAt: time.UnixMicro(us).UTC(), ID: u}, nil
 }
 
 func (h *Handler) retry(w http.ResponseWriter, r *http.Request) {
