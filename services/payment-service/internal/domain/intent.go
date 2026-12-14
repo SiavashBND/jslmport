@@ -219,4 +219,10 @@ type Refund struct {
 	FailureReason    *string
 	CreatedAt        time.Time
 	CompletedAt      *time.Time
+	// RequestedBy: admin_api (synchronous) or order_event (queued; the
+	// refund worker sends it).
+	RequestedBy   string
+	Attempts      int
+	NextAttemptAt *time.Time
+	LastError     *string
 }

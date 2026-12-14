@@ -38,6 +38,10 @@ type Config struct {
 	TTL            time.Duration
 	VerifyAfter    time.Duration
 	VerifyInterval time.Duration
+	// RefundInterval: how often queued refunds are sent to the bank.
+	RefundInterval time.Duration
+	// ReconcileHourUTC: nightly bank reconciliation of the previous UTC day.
+	ReconcileHourUTC int
 
 	JWKSURL     string
 	JWTIssuer   string
@@ -64,9 +68,11 @@ func Load() (Config, error) {
 		MockGatewayPageURL: env.String("MOCK_GATEWAY_PAGE_URL", "http://localhost:8080/api/v1/payments/mock-gateway"),
 		MockGatewaySecret:  env.String("MOCK_GATEWAY_SECRET", ""),
 
-		TTL:            env.Duration("PAYMENT_TTL", 20*time.Minute),
-		VerifyAfter:    env.Duration("VERIFY_AFTER", 15*time.Minute),
-		VerifyInterval: env.Duration("VERIFY_INTERVAL", time.Minute),
+		TTL:              env.Duration("PAYMENT_TTL", 20*time.Minute),
+		VerifyAfter:      env.Duration("VERIFY_AFTER", 15*time.Minute),
+		VerifyInterval:   env.Duration("VERIFY_INTERVAL", time.Minute),
+		RefundInterval:   env.Duration("REFUND_INTERVAL", 15*time.Second),
+		ReconcileHourUTC: env.Int("RECONCILE_HOUR_UTC", 22),
 
 		JWKSURL:     env.String("JWKS_URL", "http://identity-service:8101/.well-known/jwks.json"),
 		JWTIssuer:   env.String("JWT_ISSUER", "platform-identity"),
@@ -81,6 +87,9 @@ func Load() (Config, error) {
 	}
 	if c.RabbitURL == "" {
 		errs = append(errs, errors.New("RABBITMQ_URL is required"))
+	}
+	if c.ReconcileHourUTC < 0 || c.ReconcileHourUTC > 23 {
+		errs = append(errs, errors.New("RECONCILE_HOUR_UTC must be 0..23"))
 	}
 	if c.MockGatewayEnabled && c.Environment == "prod" {
 		errs = append(errs, errors.New("MOCK_GATEWAY_ENABLED must be false in prod"))

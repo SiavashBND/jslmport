@@ -2,8 +2,12 @@
 package http
 
 import (
+	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -47,6 +51,11 @@ func (h *Handler) Routes(r chi.Router) {
 		r.With(auth.RequireScope(ScopeWrite), idem).Post("/intents", h.createIntent)
 		r.With(auth.RequireScope(ScopeRead, ScopeWrite, ScopeRefund, ScopeAdmin)).Get("/{id}", h.get)
 		r.With(auth.RequireScope(ScopeRefund, ScopeAdmin), idem).Post("/{id}/refund", h.refund)
+		read := auth.RequireScope(ScopeRead, ScopeAdmin)
+		r.With(read).Get("/", h.list)
+		r.With(read).Get("/reconciliation/runs", h.runs)
+		r.With(read).Get("/reconciliation/runs/{run}/mismatches", h.mismatches)
+		r.With(auth.RequireScope(ScopeAdmin)).Post("/reconciliation/run", h.reconcile)
 	})
 }
 
@@ -230,4 +239,122 @@ func resultStatus(s domain.Status) string {
 		return "review"
 	}
 	return "pending"
+}
+
+// ---- reconciliation -----------------------------------------------------------
+
+// list pages payments created in [created_from, created_to), oldest first
+// (order-service's three-way reconciliation).
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	bad := map[string]any{}
+	from, err := time.Parse(time.RFC3339, q.Get("created_from"))
+	if err != nil {
+		bad["created_from"] = "RFC 3339 time required"
+	}
+	to, err := time.Parse(time.RFC3339, q.Get("created_to"))
+	if err != nil {
+		bad["created_to"] = "RFC 3339 time required"
+	}
+	limit := 0
+	if v := q.Get("limit"); v != "" {
+		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > 500 {
+			bad["limit"] = "1..500"
+		}
+	}
+	after, err := decodeCursor(q.Get("cursor"))
+	if err != nil {
+		bad["cursor"] = "invalid"
+	}
+	if len(bad) > 0 {
+		apperr.Write(w, r, apperr.Validation("invalid query", bad))
+		return
+	}
+	items, next, err := h.Svc.ListPayments(r.Context(), from, to, after, limit)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	out := make([]intentDTO, 0, len(items))
+	for _, in := range items {
+		out = append(out, toIntent(in))
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out, "next_cursor": encodeCursor(next)})
+}
+
+func (h *Handler) runs(w http.ResponseWriter, r *http.Request) {
+	items, err := h.Svc.Runs(r.Context(), 50)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) mismatches(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "run"), 10, 64)
+	if err != nil {
+		apperr.Write(w, r, apperr.Validation("invalid run id", map[string]any{"run": "must be an integer"}))
+		return
+	}
+	items, err := h.Svc.RunMismatches(r.Context(), id)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// reconcile runs a manual bank reconciliation (admin).
+func (h *Handler) reconcile(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		From    time.Time `json:"from"`
+		To      time.Time `json:"to"`
+		AdminID string    `json:"admin_id"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	if strings.TrimSpace(in.AdminID) == "" {
+		apperr.Write(w, r, apperr.Validation("admin_id is required", map[string]any{"admin_id": "required"}))
+		return
+	}
+	run, err := h.Svc.ReconcileBank(r.Context(), in.From.UTC(), in.To.UTC(), "manual", strings.TrimSpace(in.AdminID))
+	if err != nil && run.ID == 0 {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, run)
+}
+
+func encodeCursor(c *app.Cursor) *string {
+	if c == nil {
+		return nil
+	}
+	s := base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(c.CreatedAt.UnixMicro(), 10) + "|" + c.ID.String()))
+	return &s
+}
+
+func decodeCursor(s string) (*app.Cursor, error) {
+	if s == "" {
+		return nil, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return nil, err
+	}
+	ts, id, ok := strings.Cut(string(b), "|")
+	if !ok {
+		return nil, errors.New("invalid cursor")
+	}
+	us, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	u, err := uuid.Parse(id)
+	if err != nil {
+		return nil, err
+	}
+	return &app.Cursor{CreatedAt: time.UnixMicro(us).UTC(), ID: u}, nil
 }

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"syscall"
 
+	eventsadapter "github.com/siavashbnd/jslmport/services/payment-service/internal/adapters/events"
 	"github.com/siavashbnd/jslmport/services/payment-service/internal/adapters/gateway/mockgateway"
 	httpadapter "github.com/siavashbnd/jslmport/services/payment-service/internal/adapters/http"
 	"github.com/siavashbnd/jslmport/services/payment-service/internal/adapters/postgres"
@@ -126,6 +127,10 @@ func run(args []string) error {
 	relay := &outbox.Relay{DB: pool, Publisher: &rabbitmq.Publisher{Conn: mq}, Logger: log}
 	go relay.Run(ctx)
 	go svc.RunVerifier(ctx, cfg.VerifyInterval)
+	go svc.RunRefunds(ctx, cfg.RefundInterval)
+	go svc.RunNightly(ctx, cfg.ReconcileHourUTC)
+	consumer := &rabbitmq.Consumer{Conn: mq, DB: pool, Queue: eventsadapter.Queue, Handler: eventsadapter.Handler(svc), Logger: log}
+	go func() { _ = consumer.Run(ctx) }()
 
 	handler.Routes(router)
 	return server.Run(ctx, log, server.New(cfg.HTTPAddr, router))

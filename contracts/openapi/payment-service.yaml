@@ -66,6 +66,102 @@ paths:
         '503':
           description: PAYMENT_GATEWAY_UNAVAILABLE — the gateway did not open a session; retry.
           content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+  /internal/v1/payments:
+    get:
+      operationId: listPayments
+      summary: List payments created in a window (reconciliation)
+      description: Oldest first, keyset-paginated; window at most 31 days. Scopes payments:read or admin.
+      tags: [payments-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: created_from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: created_to, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 500 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/PaymentIntent' } }
+                  next_cursor: { type: [string, 'null'] }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/payments/reconciliation/runs:
+    get:
+      operationId: listBankReconciliationRuns
+      summary: Latest bank reconciliation runs
+      description: Scopes payments:read or admin.
+      tags: [payments-internal]
+      security: [{ serviceAuth: [] }]
+      responses:
+        '200':
+          description: Newest first (at most 50).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/RecoRun' } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/payments/reconciliation/runs/{run}/mismatches:
+    get:
+      operationId: listBankReconciliationMismatches
+      summary: Differences found by one run (append-only)
+      description: Scopes payments:read or admin.
+      tags: [payments-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: run, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Mismatches.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/BankMismatch' } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/payments/reconciliation/run:
+    post:
+      operationId: runBankReconciliation
+      summary: Reconcile payments with the bank now (admin)
+      description: |
+        Read-only inquiry at the bank for every payment created in [from, to)
+        (at most 31 days). Nothing is verified, settled or refunded. Scope admin.
+      tags: [payments-internal]
+      security: [{ serviceAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to, admin_id]
+              additionalProperties: false
+              properties:
+                from: { type: string, format: date-time }
+                to: { type: string, format: date-time }
+                admin_id: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The finished run.
+          content: { application/json: { schema: { $ref: '#/components/schemas/RecoRun' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
   /internal/v1/payments/{id}:
     get:
       operationId: getPayment
@@ -261,6 +357,41 @@ components:
       headers:
         Location: { schema: { type: string } }
   schemas:
+    RecoRun:
+      type: object
+      required: [id, window_from, window_to, trigger, started_by, status, checked, mismatches, error, started_at, finished_at]
+      properties:
+        id: { type: integer }
+        window_from: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        window_to: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        trigger: { type: string, enum: [schedule, manual] }
+        started_by: { type: [string, 'null'] }
+        status: { type: string, enum: [running, completed, failed] }
+        checked: { type: integer }
+        mismatches: { type: integer }
+        error: { type: [string, 'null'] }
+        started_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        finished_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+    BankMismatch:
+      type: object
+      required: [run_id, payment_id, order_id, kind, ours, bank, details, created_at]
+      properties:
+        run_id: { type: integer }
+        payment_id: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/UUID' }, { type: 'null' }] }
+        order_id: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/UUID' }, { type: 'null' }] }
+        kind:
+          type: string
+          description: |
+            paid_at_bank_not_recorded (the buyer paid, we recorded no payment), not_paid_at_bank
+            (we recorded a payment the bank does not hold), amount_differs, refund_differs,
+            refund_pending (over a day), held_for_review, still_open (over a day),
+            missing_at_bank, bank_unreachable.
+          enum: [paid_at_bank_not_recorded, not_paid_at_bank, amount_differs, refund_differs, refund_pending,
+                 held_for_review, still_open, missing_at_bank, bank_unreachable]
+        ours: { type: object }
+        bank: { type: object }
+        details: { type: object }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
     PaymentStatus:
       type: string
       description: |

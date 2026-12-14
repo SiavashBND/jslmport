@@ -137,6 +137,31 @@ func (g *Gateway) Verify(ctx context.Context, authority string, amount money.Mon
 	return app.VerifyRes{Outcome: app.VerifyPending, Message: "not paid yet"}, nil
 }
 
+// Inquire is the read-only lookup used by reconciliation (like a real
+// gateway's inquiry/report endpoint): it never verifies or settles.
+func (g *Gateway) Inquire(ctx context.Context, authority string) (app.InquiryRes, error) {
+	s, err := g.Session(ctx, authority)
+	if err != nil {
+		return app.InquiryRes{}, err
+	}
+	if s == nil {
+		return app.InquiryRes{Status: app.BankUnknown}, nil
+	}
+	res := app.InquiryRes{Refunded: s.Refunded}
+	if s.Reference != nil {
+		res.Reference = *s.Reference
+	}
+	switch s.Status {
+	case Paid:
+		res.Status, res.Amount = app.BankPaid, s.Amount
+	case Declined, Cancelled:
+		res.Status = app.BankNotPaid
+	default:
+		res.Status = app.BankPending
+	}
+	return res, nil
+}
+
 func (g *Gateway) Refund(ctx context.Context, req app.RefundReq) (app.RefundRes, error) {
 	var res app.RefundRes
 	err := g.inTx(ctx, func(tx pgx.Tx) error {

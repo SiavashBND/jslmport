@@ -31,6 +31,26 @@ type Gateway interface {
 	// ParseCallback reads the browser/server callback. It never decides the
 	// payment: only Verify does.
 	ParseCallback(r *http.Request) (Callback, error)
+	// Inquire reads what the bank holds for a payment without changing it
+	// (no verify, no settle). Used by nightly reconciliation only.
+	Inquire(ctx context.Context, authority string) (InquiryRes, error)
+}
+
+// BankStatus is the bank's view of one payment session.
+type BankStatus string
+
+const (
+	BankPaid    BankStatus = "paid"     // money taken
+	BankNotPaid BankStatus = "not_paid" // declined, cancelled, abandoned
+	BankPending BankStatus = "pending"  // still open at the bank
+	BankUnknown BankStatus = "unknown"  // the bank has no such session
+)
+
+type InquiryRes struct {
+	Status    BankStatus
+	Amount    money.Money // the amount taken, with BankPaid
+	Refunded  int64       // total refunded, minor units
+	Reference string
 }
 
 type CreatePaymentReq struct {
@@ -144,4 +164,50 @@ type Repository interface {
 	// lock) with its events, in one transaction.
 	CompleteRefund(ctx context.Context, r domain.Refund, in domain.Intent, prevVersion int, evs []Event) error
 	FailRefund(ctx context.Context, r domain.Refund) error
+	// DueRefunds lists queued refunds whose next attempt is due.
+	DueRefunds(ctx context.Context, now time.Time, limit int) ([]domain.Refund, error)
+	DeferRefund(ctx context.Context, id uuid.UUID, attempts int, next time.Time, lastError string) error
+	OldestPendingRefund(ctx context.Context) (*time.Time, error)
+
+	// Reconciliation with the bank.
+	ListIntents(ctx context.Context, from, to time.Time, after *Cursor, limit int) ([]domain.Intent, error)
+	StartRun(ctx context.Context, run RecoRun) (RecoRun, error)
+	AddMismatch(ctx context.Context, m Mismatch) error
+	FinishRun(ctx context.Context, run RecoRun) error
+	Runs(ctx context.Context, limit int) ([]RecoRun, error)
+	Mismatches(ctx context.Context, runID int64) ([]Mismatch, error)
+	LastCompletedRun(ctx context.Context) (*RecoRun, error)
+}
+
+// Cursor is the position after the last item of a page (oldest first).
+type Cursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
+// RecoRun is one reconciliation of our payments against the bank.
+type RecoRun struct {
+	ID         int64      `json:"id"`
+	WindowFrom time.Time  `json:"window_from"`
+	WindowTo   time.Time  `json:"window_to"`
+	Trigger    string     `json:"trigger"` // schedule | manual
+	StartedBy  *string    `json:"started_by"`
+	Status     string     `json:"status"` // running | completed | failed
+	Checked    int        `json:"checked"`
+	Mismatches int        `json:"mismatches"`
+	Error      *string    `json:"error"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at"`
+}
+
+// Mismatch is one difference between our record and the bank's.
+type Mismatch struct {
+	RunID     int64          `json:"run_id"`
+	PaymentID *uuid.UUID     `json:"payment_id"`
+	OrderID   *uuid.UUID     `json:"order_id"`
+	Kind      string         `json:"kind"`
+	Ours      map[string]any `json:"ours"`
+	Bank      map[string]any `json:"bank"`
+	Details   map[string]any `json:"details"`
+	CreatedAt time.Time      `json:"created_at"`
 }
