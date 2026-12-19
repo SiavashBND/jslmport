@@ -139,6 +139,9 @@ func (e *env) refs() (map[string]string, map[string]string) {
 		if str(c, "name_ps") == "" {
 			e.t.Errorf("category %s has no Pashto name", str(c, "slug"))
 		}
+		if str(c, "slug") == "data-bundles" && str(c, "name_ps") != "د انټرنېټ پېکېجونه" {
+			e.t.Errorf("data-bundles Pashto name %q: review of 2026-12 not applied", str(c, "name_ps"))
+		}
 	}
 	return ops, cats
 }

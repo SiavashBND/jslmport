@@ -95,7 +95,7 @@ func (c Config) withDefaults() Config {
 		c.FirstPollAfter = 30 * time.Second
 	}
 	if c.EscalateAfter <= 0 {
-		c.EscalateAfter = 24 * time.Hour
+		c.EscalateAfter = 12 * time.Hour
 	}
 	if c.NotFound.Times <= 0 {
 		c.NotFound = domain.DefaultNotFoundRule

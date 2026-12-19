@@ -42,7 +42,8 @@ type Config struct {
 	DispatchInterval time.Duration
 	// AutoRefundMaxToman: after a definitive top-up failure, refunds up to
 	// this amount (toman) go out without a person; above it one admin must
-	// approve. 0 (default): every refund needs approval.
+	// approve. Default 100,000 toman (business decision, stage 7); 0 means
+	// every refund needs approval.
 	AutoRefundMaxToman int64
 	ReconcileHourUTC   int
 
@@ -88,7 +89,7 @@ func Load() (Config, error) {
 		StuckAfter:     env.Duration("STUCK_AFTER", 10*time.Minute),
 
 		DispatchInterval:   env.Duration("DISPATCH_INTERVAL", 2*time.Second),
-		AutoRefundMaxToman: int64(env.Int("AUTO_REFUND_MAX_TOMAN", 0)),
+		AutoRefundMaxToman: int64(env.Int("AUTO_REFUND_MAX_TOMAN", 100_000)),
 		ReconcileHourUTC:   env.Int("RECONCILE_HOUR_UTC", 23),
 
 		UserDailyOrders:      env.Int("RISK_USER_DAILY_ORDERS", 10),

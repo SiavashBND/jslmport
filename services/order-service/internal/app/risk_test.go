@@ -19,14 +19,15 @@ func TestJudge(t *testing.T) {
 		amt  money.Money
 		rule string
 		code string
+		max  int64 // details.max shown to the buyer (0: not a daily cap)
 	}{
-		{"clean", RiskStats{}, irr(1_000_000), "", ""},
-		{"just under every cap", RiskStats{UserOrders: 9, UserAmount: 48_000_000, UserBurst: 2, RecipientOrders: 4, RecipientUsers: 2}, irr(2_000_000), "", ""},
-		{"burst", RiskStats{UserBurst: 3}, irr(1), "user_burst", CodeOrderRateLimited},
-		{"many accounts one number", RiskStats{RecipientUsers: 3}, irr(1), "recipient_many_accounts", CodeOrderRefused},
-		{"user orders", RiskStats{UserOrders: 10}, irr(1), "user_daily_orders", CodeDailyLimit},
-		{"user amount", RiskStats{UserAmount: 49_000_000}, irr(1_000_001), "user_daily_amount", CodeDailyLimit},
-		{"recipient orders", RiskStats{RecipientOrders: 5}, irr(1), "recipient_daily_orders", CodeDailyLimit},
+		{"clean", RiskStats{}, irr(1_000_000), "", "", 0},
+		{"just under every cap", RiskStats{UserOrders: 9, UserAmount: 48_000_000, UserBurst: 2, RecipientOrders: 4, RecipientUsers: 2}, irr(2_000_000), "", "", 0},
+		{"burst", RiskStats{UserBurst: 3}, irr(1), "user_burst", CodeOrderRateLimited, 0},
+		{"many accounts one number", RiskStats{RecipientUsers: 3}, irr(1), "recipient_many_accounts", CodeOrderRefused, 0},
+		{"user orders", RiskStats{UserOrders: 10}, irr(1), "user_daily_orders", CodeDailyLimit, 10},
+		{"user amount", RiskStats{UserAmount: 49_000_000}, irr(1_000_001), "user_daily_amount", CodeDailyLimit, 5_000_000},
+		{"recipient orders", RiskStats{RecipientOrders: 5}, irr(1), "recipient_daily_orders", CodeDailyLimit, 5},
 	} {
 		err := l.Judge(tc.st, tc.amt)
 		var re *riskError
@@ -38,6 +39,9 @@ func TestJudge(t *testing.T) {
 		}
 		if !errors.As(err, &re) || re.rule != tc.rule || apperr.From(err).Code != tc.code {
 			t.Errorf("%s: %v", tc.name, err)
+		}
+		if tc.max != 0 && apperr.From(err).Details["max"] != tc.max {
+			t.Errorf("%s: details.max = %v, want %d (the cap in force, toman for amounts)", tc.name, apperr.From(err).Details["max"], tc.max)
 		}
 	}
 	// Zero limits fall back to the defaults, never to "unlimited".

@@ -12,8 +12,9 @@
 #      person (never by the system alone) → bank refund → Refunded
 #   6. the three-way reconciliation of today finds nothing wrong with these
 #
-# With AUTO_REFUND=1 (order-service started with AUTO_REFUND_MAX_TOMAN above
-# the order's price), step 5 expects the automatic refund instead.
+# Steps 4 and 5 follow the running order-service's AUTO_REFUND_MAX_TOMAN:
+# an order priced within it is refunded automatically, above it a person
+# approves (force either with AUTO_REFUND=1 or AUTO_REFUND=0).
 #
 # The mock supplier's behaviour comes from the last four digits of the
 # recipient number (see provider-engine mockprovider).
@@ -119,14 +120,20 @@ wait_order "$o3" "d['status'] == 'Completed' and not d['under_review']" "after s
 
 # 4. Supplier refuses; refund waits for a person; the admin retries instead.
 o4=$(new_order "$userB" 0001)
+if [ -z "${AUTO_REFUND:-}" ]; then
+  cap=$(docker inspect "$($COMPOSE ps -q order-service)" --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^AUTO_REFUND_MAX_TOMAN=//p')
+  price=$(order "$o4" | json "['pay_amount']['amount']")
+  AUTO_REFUND=$(( ${cap:-0} * 10 >= price ? 1 : 0 ))
+  echo "  (automatic refund ceiling ${cap:-0} toman, order ${price} IRR → AUTO_REFUND=$AUTO_REFUND)"
+fi
 pay "$userB" "$o4" pay
-if [ "${AUTO_REFUND:-0}" = 1 ]; then
+if [ "$AUTO_REFUND" = 1 ]; then
   wait_order "$o4" "d['status'] == 'Refunded'" "automatic refund after a refusal"
   pass "4. supplier refused → refunded automatically within the ceiling (no retry, no approval)"
 else
   wait_order "$o4" "d['status'] == 'SupplierFailed'" "supplier refusal"
   [ "$(sql orders "SELECT requested_by || ' ' || status FROM refund_approvals WHERE order_id = '$o4'")" = "system pending" ] \
-    && pass "4. supplier refused → SupplierFailed; refund request waits for approval (ceiling 0)" || fail "approval request"
+    && pass "4. supplier refused → SupplierFailed; refund request waits for approval (above the ceiling)" || fail "approval request"
   code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$ORDERS/internal/v1/orders/$o4/retry" "${a[@]}" -H "Idempotency-Key: t4-$o4" -d '{"admin_id":"ops-1","reason":"operator back online"}')
   [ "$code" = 409 ] && pass "   retry refused while a refund request is open" || fail "retry with open refund: $code"
   curl -fsS -X POST "$ORDERS/internal/v1/orders/$o4/refund/reject" "${a[@]}" -H "Idempotency-Key: j4-$o4" -d '{"admin_id":"ops-2","reason":"retry on the other supplier"}' >/dev/null
@@ -139,7 +146,7 @@ fi
 # 5. Every supplier refuses: refund approved by a person, paid back by the bank.
 o5=$(new_order "$userB" 0008)
 pay "$userB" "$o5" pay
-if [ "${AUTO_REFUND:-0}" = 1 ]; then
+if [ "$AUTO_REFUND" = 1 ]; then
   wait_order "$o5" "d['status'] in ('RefundPending', 'Refunded')" "automatic refund"
   pass "5. all suppliers refused → refunded automatically (within the configured ceiling)"
   [ "$(sql orders "SELECT count(*) FROM refund_approvals WHERE order_id = '$o5'")" = 0 ] && pass "   no approval needed" || fail "approval created"

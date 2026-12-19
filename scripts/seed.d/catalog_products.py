@@ -9,14 +9,17 @@ BASE = os.environ["CATALOG_URL"]
 TOKEN = os.environ["SERVICE_TOKEN"]
 
 # (code suffix, fa, prs, ps, en, face value in AFN, data MB or None, validity days or None)
-# Pashto (ps) texts are drafts pending review by a native speaker (docs/i18n/pashto-review.md).
+# Pashto (ps): the review of 2026-12 replaced "بسته" (feminine) with "پېکېج"
+# (masculine), so the adjective changed with it (میاشتنۍ → میاشتنی, ورځنۍ → ورځنی).
+# The final word for "bundle" is still an open question (docs/i18n/pashto-review.md).
+OLD_PS = {"د ۱ ګیګ میاشتنۍ بسته", "د ۳ ګیګ میاشتنۍ بسته", "د ۱۰ ګیګ میاشتنۍ بسته", "د ۵۰۰ مېګ ورځنۍ بسته"}
 AIRTIME = [(a, f"شارژ {a} افغانی", f"کریدت {a} افغانی", f"{a} افغانۍ کرېډیټ", f"{a} AFN airtime", a, None, None)
            for a in (50, 100, 200, 500)]
 DATA = [
-    ("1GB", "بسته ۱ گیگ ماهانه", "بسته ۱ گیگ ماهوار", "د ۱ ګیګ میاشتنۍ بسته", "1 GB monthly", 100, 1024, 30),
-    ("3GB", "بسته ۳ گیگ ماهانه", "بسته ۳ گیگ ماهوار", "د ۳ ګیګ میاشتنۍ بسته", "3 GB monthly", 250, 3072, 30),
-    ("10GB", "بسته ۱۰ گیگ ماهانه", "بسته ۱۰ گیگ ماهوار", "د ۱۰ ګیګ میاشتنۍ بسته", "10 GB monthly", 650, 10240, 30),
-    ("DAY-500MB", "بسته ۵۰۰ مگ روزانه", "بسته ۵۰۰ مگ روزانه", "د ۵۰۰ مېګ ورځنۍ بسته", "500 MB daily", 25, 500, 1),
+    ("1GB", "بسته ۱ گیگ ماهانه", "بسته ۱ گیگ ماهوار", "د ۱ ګیګ میاشتنی پېکېج", "1 GB monthly", 100, 1024, 30),
+    ("3GB", "بسته ۳ گیگ ماهانه", "بسته ۳ گیگ ماهوار", "د ۳ ګیګ میاشتنی پېکېج", "3 GB monthly", 250, 3072, 30),
+    ("10GB", "بسته ۱۰ گیگ ماهانه", "بسته ۱۰ گیگ ماهوار", "د ۱۰ ګیګ میاشتنی پېکېج", "10 GB monthly", 650, 10240, 30),
+    ("DAY-500MB", "بسته ۵۰۰ مگ روزانه", "بسته ۵۰۰ مگ روزانه", "د ۵۰۰ مېګ ورځنی پېکېج", "500 MB daily", 25, 500, 1),
 ]
 
 
@@ -76,8 +79,9 @@ def main():
                 existing += 1
                 cur = have[code]
                 mapped += ensure_mapping(cur["id"], code)
-                if not cur.get("name_ps"):
-                    # Backfill the Pashto name of a sample product created before it existed.
+                if not cur.get("name_ps") or cur["name_ps"] in OLD_PS:
+                    # Backfill the Pashto name of a sample product created before it
+                    # existed, or replace an earlier draft (never a name set by hand).
                     upd = {k: cur[k] for k in ("code", "category_id", "operator_id", "type", "name_fa", "name_prs",
                                                "name_en", "status", "face_value", "data_mb", "validity_days", "attributes")
                            if k in cur and cur[k] is not None}
@@ -95,7 +99,7 @@ def main():
                 sys.exit(f"create {code}: {status} {res}")
             ensure_mapping(res["id"], code)
             created += 1
-    print(f"catalog: {created} products created, {existing} already present, {filled} given a Pashto name, "
+    print(f"catalog: {created} products created, {existing} already present, {filled} given a new Pashto name, "
           f"{mapped} given the second mock supplier")
 
 

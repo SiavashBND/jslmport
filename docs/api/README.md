@@ -141,7 +141,7 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
 | `PAYMENT_NOT_FOUND` | 422 | بازپرداخت سفارشی که پرداخت ندارد |
 | `PRICING_UNAVAILABLE` / `CATALOG_UNAVAILABLE` / `PAYMENT_UNAVAILABLE` | 503 | سرویس مقابل در دسترس نیست؛ کلید آزاد می‌شود و می‌توان دوباره تلاش کرد |
 | `PAYMENT_CLOSED` | 422 | پرداخت این سفارش قبلاً بسته شده (موفق، ناموفق یا منقضی) |
-| `DAILY_LIMIT_REACHED` | 422 | سقف ۲۴ ساعته کاربر (تعداد یا مبلغ) یا شماره مقصد پر شده (`details.limit`) |
+| `DAILY_LIMIT_REACHED` | 422 | سقف ۲۴ ساعته کاربر (تعداد یا مبلغ) یا شماره مقصد پر شده (`details.limit`: `user_orders` / `user_amount` / `recipient_orders`؛ `details.max`: سقفِ در حال اجرا — تعداد، یا تومان برای مبلغ) |
 | `ORDER_RATE_LIMITED` | 429 | سفارش‌های پشت‌سرهم (۳ در ۵ دقیقه) |
 | `ORDER_REFUSED` | 403 | عمداً مبهم: فهرست مسدودی یا چند حساب برای یک مقصد (جزئیات فقط در `risk_events`) |
 
@@ -251,7 +251,7 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
 | `0002` | انجام شد، پاسخ گم شد ← بعد از استعلام: موفق |
 | `0003` | انجام نشد، پاسخ گم شد ← بعد از استعلام: ناموفق |
 | `0004` | در حال انجام، ۲۰ ثانیه بعد موفق |
-| `0005` | برای همیشه در حال انجام (ارجاع بعد از ۲۴ ساعت) |
+| `0005` | برای همیشه در حال انجام (ارجاع بعد از ۱۲ ساعت) |
 | `0006` | شارژ با مبلغ دیگر ← `needs_review` |
 | `0007` | هرگز نرسید ← «پیدا نشد» ← شکست پس از ۳ پاسخ و ۱۰ دقیقه |
 | `0008` | `INVALID_MSISDN` |

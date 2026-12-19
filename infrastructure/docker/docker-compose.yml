@@ -222,7 +222,7 @@ services:
       PAYMENT_RETURN_URL: http://localhost:8080/demo/
       # Refunds after a definitive top-up failure: automatic up to this
       # amount (toman), above it one admin approves. 0 = always an admin.
-      AUTO_REFUND_MAX_TOMAN: ${AUTO_REFUND_MAX_TOMAN:-0}
+      AUTO_REFUND_MAX_TOMAN: ${AUTO_REFUND_MAX_TOMAN:-100000}
       SERVICE_CLIENT_ID: order-service
       SERVICE_CLIENT_SECRET_FILE: /run/secrets/order_service_client_secret
       JWKS_URL: http://identity-service:8101/.well-known/jwks.json

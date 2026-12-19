@@ -1,5 +1,5 @@
 {
-  "_comment": "User-facing texts in four languages (fa, prs, ps, en). Pashto (ps) entries are drafts until a native speaker has reviewed them (docs/i18n/pashto-review.md). Placeholders in {braces} must be identical in every language. Amounts are in toman; msisdn is shown masked.",
+  "_comment": "User-facing texts in four languages (fa, prs, ps, en). Pashto (ps): reviewed proposals of 2026-12 applied; open questions (word for top-up and for bundle) still pending (docs/i18n/pashto-review.md). Placeholders in {braces} must be identical in every language. Amounts are in toman; msisdn is shown masked.",
   "languages": [
     "fa",
     "prs",
@@ -18,42 +18,42 @@
       "note": "After the bank confirms the payment.",
       "fa": "پرداخت سفارش {order_no} به مبلغ {amount} تومان انجام شد. شارژ در حال ارسال به {msisdn} است.",
       "prs": "پرداخت فرمایش {order_no} به مبلغ {amount} تومان انجام شد. کریدت در حال ارسال به {msisdn} است.",
-      "ps": "د {order_no} فرمایش پیسې ({amount} تومانه) ورکړل شوې. کرېډیټ {msisdn} ته لېږل کېږي.",
+      "ps": "فرمایش {order_no}: {amount} تومان تادیه شول. کرېډیټ {msisdn} ته ځي.",
       "en": "Payment of {amount} toman for order {order_no} received. The top-up to {msisdn} is on its way."
     },
     "payment_failed": {
       "note": "The bank refused or the buyer cancelled.",
       "fa": "پرداخت سفارش {order_no} انجام نشد. اگر مبلغی از حساب شما کم شده، بانک آن را برمی‌گرداند.",
       "prs": "پرداخت فرمایش {order_no} انجام نشد. اگر پولی از حساب شما کم شده باشد، بانک آن را دوباره برمی‌گرداند.",
-      "ps": "د {order_no} فرمایش پیسې ونه ورکړل شوې. که له ستاسو له حساب څخه پیسې کمې شوې وي، بانک یې بېرته درکوي.",
+      "ps": "فرمایش {order_no} تادیه نه شو. که پیسې مو کمې شوې، بانک یې بېرته درکوي.",
       "en": "Payment for order {order_no} did not go through. If money was taken from your account, your bank will return it."
     },
     "order_completed": {
       "note": "The supplier confirmed the top-up.",
       "fa": "{product} برای {msisdn} با موفقیت انجام شد. سفارش {order_no}",
       "prs": "{product} برای {msisdn} موفقانه ارسال شد. فرمایش {order_no}",
-      "ps": "{product} {msisdn} ته په بریالیتوب سره ولېږل شو. فرمایش {order_no}",
+      "ps": "فرمایش {order_no} بشپړ شو: {product} د {msisdn} لپاره.",
       "en": "{product} was sent to {msisdn} successfully. Order {order_no}"
     },
     "order_under_review": {
       "note": "Supplier outcome unknown; the system is checking. No second top-up, no refund until the answer is final.",
       "fa": "ارسال شارژ سفارش {order_no} در حال بررسی است. نتیجه را با پیامک اطلاع می‌دهیم.",
       "prs": "ارسال کریدت فرمایش {order_no} در حال بررسی است. نتیجه را از طریق پیامک به شما اطلاع می‌دهیم.",
-      "ps": "د {order_no} فرمایش د کرېډیټ لېږل تر څېړنې لاندې دي. پایله به درته د پیغام له لارې ووایو.",
+      "ps": "فرمایش {order_no} تر څېړنې لاندې دی. پایله به تاسو ته ولېږو.",
       "en": "The top-up for order {order_no} is being checked. We will text you the result."
     },
     "refund_pending": {
       "note": "The top-up definitely failed; the money is being returned.",
       "fa": "شارژ سفارش {order_no} انجام نشد. مبلغ {amount} تومان به حساب شما برگردانده می‌شود.",
       "prs": "کریدت فرمایش {order_no} ارسال نشد. مبلغ {amount} تومان دوباره به حساب شما برگردانده می‌شود.",
-      "ps": "د {order_no} فرمایش کرېډیټ ونه لېږل شو. {amount} تومانه به ستاسو حساب ته بېرته ورکړل شي.",
+      "ps": "فرمایش {order_no} ناکام شو. {amount} تومان به ستاسو حساب ته ورګرځي.",
       "en": "The top-up for order {order_no} failed. {amount} toman will be returned to your account."
     },
     "refund_completed": {
       "note": "The bank confirmed the refund.",
       "fa": "مبلغ {amount} تومان سفارش {order_no} به حساب شما برگشت داده شد.",
       "prs": "مبلغ {amount} تومان فرمایش {order_no} به حساب شما برگشت داده شد.",
-      "ps": "د {order_no} فرمایش {amount} تومانه ستاسو حساب ته بېرته ورکړل شول.",
+      "ps": "ستاسو حساب ته {amount} تومان بېرته ورکړل شول. فرمایش {order_no}",
       "en": "{amount} toman for order {order_no} has been returned to your account."
     }
   },
@@ -67,13 +67,13 @@
     "AwaitingPayment": {
       "fa": "در انتظار پرداخت",
       "prs": "در انتظار پرداخت",
-      "ps": "د پیسو ورکولو په تمه",
+      "ps": "د تادیې په تمه",
       "en": "Awaiting payment"
     },
     "Paid": {
       "fa": "پرداخت شد",
       "prs": "پرداخت شد",
-      "ps": "پیسې ورکړل شوې",
+      "ps": "تادیه شوه",
       "en": "Paid"
     },
     "Processing": {
@@ -97,13 +97,13 @@
     "PaymentFailed": {
       "fa": "پرداخت ناموفق",
       "prs": "پرداخت ناکام",
-      "ps": "پیسې ورکول ناکام شول",
+      "ps": "ناکامه تادیه",
       "en": "Payment failed"
     },
     "SupplierFailed": {
       "fa": "ارسال شارژ ناموفق",
       "prs": "ارسال کریدت ناکام",
-      "ps": "د کرېډیټ لېږل ناکام شول",
+      "ps": "کرېډیټ ونه لېږل شو",
       "en": "Top-up failed"
     },
     "RefundPending": {
@@ -147,7 +147,7 @@
     "OTP_INVALID": {
       "fa": "کد واردشده درست نیست.",
       "prs": "کد واردشده درست نیست.",
-      "ps": "دننه شوی کوډ سم نه دی.",
+      "ps": "ولیکل شوی کوډ سم نه دی.",
       "en": "The code is incorrect."
     },
     "LOGIN_TEMPORARILY_LOCKED": {
@@ -177,8 +177,73 @@
     "MSISDN_OPERATOR_MISMATCH": {
       "fa": "این بسته برای اپراتور این شماره نیست.",
       "prs": "این بسته برای شرکت مخابراتی این شماره نیست.",
-      "ps": "دا بسته د دې شمېرې د شرکت لپاره نه ده.",
+      "ps": "دا پېکېج د دې شمېرې د شرکت لپاره نه دی.",
       "en": "This bundle isn't for this number's operator."
+    },
+    "DAILY_ORDER_LIMIT_REACHED": {
+      "note": "API: 422 DAILY_LIMIT_REACHED with details.limit = user_orders; {max} = details.max (RISK_USER_DAILY_ORDERS).",
+      "fa": "به سقف روزانهٔ سفارش ({max} سفارش) رسیده‌اید. فردا دوباره تلاش کنید.",
+      "prs": "به حد روزانهٔ فرمایش ({max} فرمایش) رسیده‌اید. فردا دوباره کوشش کنید.",
+      "ps": "ستاسو د نن ورځې د فرمایشونو حد ({max} فرمایشونه) پوره شو. سبا بیا هڅه وکړئ.",
+      "en": "You have reached the daily limit of {max} orders. Please try again tomorrow."
+    },
+    "DAILY_AMOUNT_LIMIT_REACHED": {
+      "note": "API: 422 DAILY_LIMIT_REACHED with details.limit = user_amount; {max} = details.max in toman (RISK_USER_DAILY_AMOUNT_IRR / 10), formatted with separators.",
+      "fa": "به سقف خرید روزانه ({max} تومان) رسیده‌اید. فردا دوباره تلاش کنید.",
+      "prs": "به حد خرید روزانه ({max} تومان) رسیده‌اید. فردا دوباره کوشش کنید.",
+      "ps": "ستاسو د نن ورځې د پېرودلو حد ({max} تومان) پوره شو. سبا بیا هڅه وکړئ.",
+      "en": "You have reached the daily purchase limit of {max} toman. Please try again tomorrow."
+    },
+    "DESTINATION_DAILY_LIMIT_REACHED": {
+      "note": "API: 422 DAILY_LIMIT_REACHED with details.limit = recipient_orders; {max} = details.max (RISK_RECIPIENT_DAILY_ORDERS); {msisdn} is the number the buyer typed.",
+      "fa": "سقف {max} سفارش امروز برای شمارهٔ {msisdn} پر شد. فردا دوباره تلاش کنید.",
+      "prs": "حد {max} فرمایش امروز برای شمارهٔ {msisdn} تکمیل شد. فردا دوباره کوشش کنید.",
+      "ps": "د {msisdn} شمېرې لپاره د نن ورځې حد ({max} فرمایشونه) پوره شو. سبا بیا هڅه وکړئ.",
+      "en": "Today's limit of {max} orders for {msisdn} has been reached. Please try again tomorrow."
+    },
+    "SERVICE_UNAVAILABLE": {
+      "note": "Any 503 (supplier, bank or a service briefly down).",
+      "fa": "سرویس موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.",
+      "prs": "خدمت فعلاً در دسترس نیست. لطفاً کمی بعد دوباره کوشش کنید.",
+      "ps": "خدمت اوس مهال د لاسرسي وړ نه دی. مهرباني وکړئ لږ وروسته بیا هڅه وکړئ.",
+      "en": "The service is temporarily unavailable. Please try again shortly."
+    },
+    "INVALID_PHONE_NUMBER": {
+      "note": "API: 400 VALIDATION_ERROR with details.field = phone (Iranian login number) or recipient_msisdn (Afghan number).",
+      "fa": "شماره تلفن درست نیست. لطفاً شماره را بررسی کنید.",
+      "prs": "شماره تیلفون درست نیست. لطفاً شماره را بررسی کنید.",
+      "ps": "د تلیفون شمېره سمه نه ده. مهرباني وکړئ شمېره وګورئ.",
+      "en": "This phone number is not valid. Please check it."
+    }
+  },
+  "app": {
+    "PAYMENT_CANCELLED": {
+      "note": "Order screen after the buyer pressed cancel on the bank page (payment failure_reason cancelled_by_user).",
+      "fa": "پرداخت سفارش {order_no} لغو شد. می‌توانید دوباره تلاش کنید.",
+      "prs": "پرداخت فرمایش {order_no} لغو شد. می‌توانید دوباره کوشش کنید.",
+      "ps": "د فرمایش {order_no} تادیه لغوه شوه. کولای شئ بیا هڅه وکړئ.",
+      "en": "Payment for order {order_no} was cancelled. You can try again."
+    },
+    "REFUND_REJECTED_UNDER_REVIEW": {
+      "note": "Shown when the buyer (or support) asks for the money back while the order is under_review: no refund until the outcome is final.",
+      "fa": "سفارش {order_no} هنوز در حال بررسی است و نتیجه‌اش معلوم نیست، پس فعلاً بازگشت وجه ممکن نیست. نتیجه را با پیامک اطلاع می‌دهیم.",
+      "prs": "فرمایش {order_no} هنوز تحت بررسی است و نتیجهٔ آن معلوم نیست، پس فعلاً پول برگردانده شده نمی‌تواند. نتیجه را از طریق پیامک به شما اطلاع می‌دهیم.",
+      "ps": "فرمایش {order_no} لا تر څېړنې لاندې دی او پایله یې نه ده معلومه، نو اوس پیسې بېرته نه شي ورکول کېدای. پایله به تاسو ته په پیغام کې ولېږو.",
+      "en": "Order {order_no} is still being checked and its result is not known yet, so the money cannot be returned for now. We will text you the result."
+    },
+    "QUOTE_VALID_MINUTES": {
+      "note": "Next to a price. {minutes} = the quote's validity (10 today, from pricing-service).",
+      "fa": "این قیمت تا {minutes} دقیقه معتبر است.",
+      "prs": "این قیمت تا {minutes} دقیقه اعتبار دارد.",
+      "ps": "دا بیه تر {minutes} دقیقو پورې د اعتبار وړ ده.",
+      "en": "This price is valid for {minutes} minutes."
+    },
+    "SUPPORT_CONTACT": {
+      "note": "App, and the support line notification-service can send. {support_phone} comes from configuration (SUPPORT_PHONE).",
+      "fa": "سؤال یا مشکلی دارید؟ با پشتیبانی تماس بگیرید: {support_phone}",
+      "prs": "سوال یا مشکلی دارید؟ با پشتیبانی تماس بگیرید: {support_phone}",
+      "ps": "پوښتنه یا ستونزه لرئ؟ له ملاتړ سره اړیکه ونیسئ: {support_phone}",
+      "en": "Questions or a problem? Call support: {support_phone}"
     }
   }
 }

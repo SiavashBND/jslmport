@@ -79,7 +79,7 @@ func Load() (Config, error) {
 
 		CallTimeout:      env.Duration("PROVIDER_TIMEOUT", 8*time.Second),
 		FirstPollAfter:   env.Duration("FIRST_POLL_AFTER", 30*time.Second),
-		EscalateAfter:    env.Duration("ESCALATE_UNKNOWN_AFTER", 24*time.Hour),
+		EscalateAfter:    env.Duration("ESCALATE_UNKNOWN_AFTER", 12*time.Hour),
 		WorkerInterval:   env.Duration("WORKER_INTERVAL", time.Second),
 		HealthInterval:   env.Duration("HEALTH_INTERVAL", 30*time.Second),
 		RatePerSecond:    env.Float("PROVIDER_RATE_PER_SECOND", 20),
@@ -110,6 +110,11 @@ func Load() (Config, error) {
 	}
 	if c.ReconcileHourUTC < 0 || c.ReconcileHourUTC > 23 {
 		errs = append(errs, errors.New("RECONCILE_HOUR_UTC must be 0..23"))
+	}
+	// Business decision (stage 7): 12h before a person is called in. Below
+	// the first poll it would escalate before the supplier was even asked.
+	if c.EscalateAfter < c.FirstPollAfter || c.EscalateAfter > 7*24*time.Hour {
+		errs = append(errs, errors.New("ESCALATE_UNKNOWN_AFTER must be between FIRST_POLL_AFTER and 168h"))
 	}
 	if c.BreakerFailures < 1 {
 		errs = append(errs, errors.New("BREAKER_FAILURES must be at least 1"))

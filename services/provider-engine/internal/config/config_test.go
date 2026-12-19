@@ -33,3 +33,18 @@ func TestMockRefusedInProd(t *testing.T) {
 		t.Fatal("mock supplier accepted in prod")
 	}
 }
+
+func TestEscalateUnknownAfter(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x")
+	t.Setenv("RABBITMQ_URL", "amqp://x")
+	c, err := Load()
+	if err != nil || c.EscalateAfter.Hours() != 12 {
+		t.Fatalf("default: %v err=%v (business decision: 12 hours)", c.EscalateAfter, err)
+	}
+	for _, bad := range []string{"10s", "200h"} {
+		t.Setenv("ESCALATE_UNKNOWN_AFTER", bad)
+		if _, err := Load(); err == nil {
+			t.Errorf("ESCALATE_UNKNOWN_AFTER=%s accepted", bad)
+		}
+	}
+}

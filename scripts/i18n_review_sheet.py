@@ -15,14 +15,14 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SECTION = {"sms": "پیامک", "order_status": "وضعیت سفارش", "errors": "پیام خطا"}
+SECTION = {"sms": "پیامک", "order_status": "وضعیت سفارش", "errors": "پیام خطا", "app": "متن اپ"}
 USE = {
     "otp": "کد ورود", "payment_succeeded": "پرداخت موفق", "payment_failed": "پرداخت ناموفق",
     "order_completed": "شارژ انجام شد", "order_under_review": "شارژ در حال بررسی",
     "refund_pending": "در حال بازگرداندن پول", "refund_completed": "پول برگشت داده شد",
 }
 CATEGORIES = [("airtime", "شارژ", "کریدت", "کرېډیټ"),
-              ("data-bundles", "بسته اینترنت", "بسته انترنت", "د انټرنېټ بستې")]
+              ("data-bundles", "بسته اینترنت", "بسته انترنت", "د انټرنېټ پېکېجونه")]
 
 
 def products():
@@ -38,7 +38,7 @@ def products():
 def main(out: str) -> None:
     msgs = json.loads((ROOT / "contracts/i18n/messages.v1.json").read_text(encoding="utf-8"))
     rows = []
-    for section in ("sms", "order_status", "errors"):
+    for section in ("sms", "order_status", "errors", "app"):
         for key, e in msgs[section].items():
             rows.append((SECTION[section], USE.get(key, e["fa"]), key, e["fa"], e["prs"], e["ps"]))
     for slug, fa, prs, ps in CATEGORIES:

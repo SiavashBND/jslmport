@@ -72,7 +72,8 @@ paths:
           description: |
             Business rule, including DAILY_LIMIT_REACHED (details.limit: user_orders |
             user_amount | recipient_orders; rolling 24 hours, every order counts
-            whatever its status). A refused order does not use up its quote.
+            whatever its status; details.max: the cap in force, a count or toman
+            for user_amount). A refused order does not use up its quote.
           content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
         '429': { $ref: './components/common.yaml#/components/responses/TooManyRequests' }
         '503': { $ref: './components/common.yaml#/components/responses/ServiceUnavailable' }

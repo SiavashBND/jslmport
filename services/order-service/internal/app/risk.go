@@ -136,9 +136,13 @@ func refused(rule string, details map[string]any) *riskError {
 		err: apperr.New(http.StatusForbidden, CodeOrderRefused, "this order cannot be placed; contact support")}
 }
 
-func dailyLimit(rule, limit string, details map[string]any) *riskError {
+// dailyLimit refuses with the cap that was hit. details.max is the configured
+// cap (orders, or toman for user_amount) so the app's text shows the number
+// in force without a text change when the cap is changed.
+func dailyLimit(rule, limit string, maxValue int64, details map[string]any) *riskError {
 	return &riskError{rule: rule, details: details,
-		err: apperr.BusinessRule(CodeDailyLimit, "daily order limit reached").WithDetails(map[string]any{"limit": limit})}
+		err: apperr.BusinessRule(CodeDailyLimit, "daily order limit reached").
+			WithDetails(map[string]any{"limit": limit, "max": maxValue})}
 }
 
 // Judge applies the limits to stats for an order of amount (IRR).
@@ -152,11 +156,11 @@ func (l RiskLimits) Judge(st RiskStats, amount money.Money) error {
 	case st.RecipientUsers >= l.RecipientDailyUsers:
 		return refused("recipient_many_accounts", map[string]any{"other_users": st.RecipientUsers})
 	case st.UserOrders >= l.UserDailyOrders:
-		return dailyLimit("user_daily_orders", "user_orders", map[string]any{"count": st.UserOrders})
+		return dailyLimit("user_daily_orders", "user_orders", int64(l.UserDailyOrders), map[string]any{"count": st.UserOrders})
 	case amount.Currency == "IRR" && st.UserAmount+amount.Amount > l.UserDailyAmount:
-		return dailyLimit("user_daily_amount", "user_amount", map[string]any{"total": st.UserAmount, "order": amount.Amount})
+		return dailyLimit("user_daily_amount", "user_amount", l.UserDailyAmount/10, map[string]any{"total": st.UserAmount, "order": amount.Amount})
 	case st.RecipientOrders >= l.RecipientDailyOrders:
-		return dailyLimit("recipient_daily_orders", "recipient_orders", map[string]any{"count": st.RecipientOrders})
+		return dailyLimit("recipient_daily_orders", "recipient_orders", int64(l.RecipientDailyOrders), map[string]any{"count": st.RecipientOrders})
 	}
 	return nil
 }
