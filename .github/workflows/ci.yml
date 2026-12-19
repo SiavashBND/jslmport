@@ -66,6 +66,13 @@ jobs:
               - 'contracts/openapi/components/**'
               - 'contracts/events/**'
               - '.golangci.yml'
+            services/notification-service:
+              - 'services/notification-service/**'
+              - 'shared/go/**'
+              - 'contracts/openapi/notification-service.yaml'
+              - 'contracts/openapi/components/**'
+              - 'contracts/i18n/**'
+              - '.golangci.yml'
             services/provider-engine:
               - 'services/provider-engine/**'
               - 'shared/go/**'
@@ -163,7 +170,7 @@ jobs:
       - name: Validate nginx config
         run: |
           scripts/gen-dev-certs.sh
-          docker run --rm --add-host hello-service:127.0.0.1 --add-host identity-service:127.0.0.1 --add-host catalog-service:127.0.0.1 --add-host pricing-service:127.0.0.1 --add-host order-service:127.0.0.1 --add-host payment-service:127.0.0.1 --add-host provider-engine:127.0.0.1 \
+          docker run --rm --add-host hello-service:127.0.0.1 --add-host identity-service:127.0.0.1 --add-host catalog-service:127.0.0.1 --add-host pricing-service:127.0.0.1 --add-host order-service:127.0.0.1 --add-host payment-service:127.0.0.1 --add-host provider-engine:127.0.0.1 --add-host notification-service:127.0.0.1 \
             -v "$PWD/infrastructure/gateway/nginx.conf:/etc/nginx/nginx.conf:ro" \
             -v "$PWD/infrastructure/gateway/conf.d:/etc/nginx/conf.d:ro" \
             -v "$PWD/infrastructure/gateway/certs:/etc/nginx/certs:ro" \

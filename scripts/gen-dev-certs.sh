@@ -30,6 +30,7 @@ fi
 clients=(
   "order-service pricing:consume,pricing:read,payments:write,payments:read,providers:write,providers:read"
   "provider-engine catalog:read"
+  "notification-service orders:read,users:contact"
 )
 mkdir -p "$secrets"
 registry="{\"clients\":["

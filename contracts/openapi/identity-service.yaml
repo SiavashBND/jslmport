@@ -270,6 +270,42 @@ paths:
                   scope: { type: array, items: { type: string } }
         '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
         '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+  /internal/v1/users/{id}/contact:
+    get:
+      operationId: getUserContact
+      summary: A user's phone number and language (notification-service only)
+      description: |
+        What notification-service needs to text a user. Requires a service token
+        with scope users:contact, which only notification-service's account holds.
+        The number is not cached by the caller and never logged unmasked.
+        Internal network only (the gateway blocks /internal).
+      tags: [users]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
+      responses:
+        '200':
+          description: Contact.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_id, phone, language, sms_enabled, status]
+                additionalProperties: false
+                properties:
+                  user_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+                  phone: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+                  language: { type: string, enum: [fa, prs, ps, en] }
+                  sms_enabled: { type: boolean }
+                  status: { type: string, examples: [active, blocked] }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
   /internal/v1/dev/sms/last:
     get:
       operationId: devLastSms
@@ -330,6 +366,7 @@ paths:
 components:
   securitySchemes:
     bearerAuth: { $ref: './components/common.yaml#/components/securitySchemes/bearerAuth' }
+    serviceAuth: { $ref: './components/common.yaml#/components/securitySchemes/serviceAuth' }
   schemas:
     DeviceInput:
       type: object

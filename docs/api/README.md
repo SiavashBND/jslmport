@@ -263,6 +263,21 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
 
 `POST /internal/v1/auth/token` با `{client_id, client_secret, scope?}` ← توکن سرویس ۱۰ دقیقه‌ای. فقط شبکه داخلی ([ADR-0007](../architecture/adr-0007-service-accounts.md)).
 
+## identity — اطلاعات تماس برای پیامک (M1.8)
+
+`GET /internal/v1/users/{id}/contact` ← `{user_id, phone, language, sms_enabled, status}`.
+- فقط توکن سرویس با scope `users:contact`. فقط notification-service این scope را دارد. order-service ← 403، توکن کاربر ← 401/403.
+- `Cache-Control: no-store`.
+
+## notification-service (M1.8)
+
+پیامک خریدار از روی رویدادها، به زبان خریدار ([ADR-0014](../architecture/adr-0014-notifications.md)). API عمومی ندارد.
+
+| مسیر | دسترسی | توضیح |
+|---|---|---|
+| `GET /internal/v1/notifications?order_id=` یا `?user_id=` | scope `notifications:read` یا `admin` | فهرست پیامک‌ها، با وضعیت (`pending`/`sent`/`skipped`/`failed`)، دلیل رد، زبان و تعداد پیامک. **بدون شماره و متن**. `limit` بین ۱ و ۱۰۰ و cursor |
+| `GET /internal/v1/dev/sms?phone=` | `admin`، فقط با ارائه‌دهنده آزمایشی | صندوق پیامک‌های آزمایشی (برای دمو و smoke) |
+
 ## پورت‌ها (dev)
 
 | سرویس | پورت |

@@ -1,24 +1,31 @@
 openapi: 3.1.0
 info:
   title: notification-service
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    Event-driven worker: consumes UserRegistered, PaymentSucceeded,
-    PaymentFailed, OrderProcessing, OrderCompleted and RefundCompleted and
-    sends SMS / push using static templates (fa / prs / ps / en). Its HTTP surface
-    is operational plus a read-only internal lookup for the admin panel.
+    Event-driven worker (ADR-0014). Consumes PaymentSucceeded, PaymentFailed,
+    OrderCompleted, SupplierOrderUnderReview, RefundRequested and RefundCompleted
+    and texts the buyer in their language (fa / prs / ps / en, templates from
+    contracts/i18n/messages.v1.json). Before sending it asks order-service whether
+    the message is still true and identity-service for the number; it stores
+    neither the number nor the text. Its HTTP surface is operational plus a
+    read-only internal lookup for the admin panel.
 servers:
   - url: http://notification-service:8107
     description: Internal network
 tags:
   - name: notifications-internal
+  - name: dev
   - name: ops
 paths:
   /internal/v1/notifications:
     get:
       operationId: listNotifications
-      summary: List notifications (admin, read-only)
-      description: Filter by user or order.
+      summary: List notifications of a user or an order (admin, read-only)
+      description: |
+        user_id or order_id is required. Newest first. Scope notifications:read or admin.
+        skip_reason says why a message was not sent (held_for_review, superseded,
+        sms_disabled, user_not_active, too_late, user_mismatch, amount_mismatch).
       tags: [notifications-internal]
       security: [{ serviceAuth: [] }]
       parameters:
@@ -43,19 +50,47 @@ paths:
                     properties:
                       items:
                         type: array
-                        items:
-                          type: object
-                          required: [id, user_id, channel, template, status, attempts, created_at]
-                          properties:
-                            id: { $ref: './components/common.yaml#/components/schemas/UUID' }
-                            user_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
-                            order_id: { type: [string, 'null'], format: uuid }
-                            channel: { type: string, enum: [sms, push] }
-                            template: { type: string, examples: [order_completed] }
-                            status: { type: string, enum: [pending, sent, failed] }
-                            attempts: { type: integer }
-                            sent_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
-                            created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+                        items: { $ref: '#/components/schemas/Notification' }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/dev/sms:
+    get:
+      operationId: devSmsInbox
+      summary: Messages the mock SMS provider delivered to a number (dev only)
+      description: |
+        Exists only while SMS_PROVIDER=mock (refused in prod). For developers and
+        the smoke tests. Scope admin.
+      tags: [dev]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - name: phone
+          in: query
+          required: true
+          schema: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+      responses:
+        '200':
+          description: Inbox, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, to, text, ref, sent_at]
+                      properties:
+                        id: { type: string }
+                        to: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+                        text: { type: string }
+                        ref: { type: string }
+                        sent_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
   /healthz:
     get:
       operationId: healthz
@@ -89,3 +124,30 @@ paths:
 components:
   securitySchemes:
     serviceAuth: { $ref: './components/common.yaml#/components/securitySchemes/serviceAuth' }
+  schemas:
+    Notification:
+      type: object
+      required: [id, user_id, order_id, event_type, channel, template, amount, status, skip_reason, language,
+                 parts, attempts, last_error, send_after, sent_at, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        user_id: { type: [string, 'null'], format: uuid }
+        order_id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        event_type: { type: string, examples: [OrderCompleted] }
+        channel: { type: string, enum: [sms, push] }
+        template: { type: string, examples: [order_completed] }
+        amount:
+          oneOf:
+            - $ref: './components/common.yaml#/components/schemas/Money'
+            - type: 'null'
+        status: { type: string, enum: [pending, sent, skipped, failed] }
+        skip_reason: { type: [string, 'null'] }
+        language: { type: [string, 'null'], enum: [fa, prs, ps, en, null] }
+        parts: { type: integer, minimum: 0, description: SMS parts billed (0 until sent). }
+        attempts: { type: integer, minimum: 0 }
+        last_error: { type: [string, 'null'] }
+        send_after: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        sent_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        updated_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }

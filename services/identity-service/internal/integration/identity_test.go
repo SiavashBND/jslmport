@@ -94,7 +94,8 @@ func setup(t *testing.T) *env {
 		JWKS:     signer.JWKS, DevSMS: mock,
 	}
 	reg, err := svcclients.Parse([]byte(`{"clients":[{"id":"order-service","secret_sha256":"` +
-		svcclients.HashSecret(testClientSecret) + `","scopes":["pricing:consume","pricing:read"]}]}`))
+		svcclients.HashSecret(testClientSecret) + `","scopes":["pricing:consume","pricing:read"]},` +
+		`{"id":"notification-service","secret_sha256":"` + svcclients.HashSecret(testClientSecret) + `","scopes":["users:contact"]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,6 +309,51 @@ func TestServiceTokenClientCredentials(t *testing.T) {
 	}
 	if r.hdr.Get("Cache-Control") != "no-store" {
 		t.Fatal("token response must not be cached")
+	}
+}
+
+// The phone number behind a user id is given to notification-service only.
+func TestUserContactForNotificationsOnly(t *testing.T) {
+	e := setup(t)
+	phone := "+989129876543"
+	e.call("POST", "/api/v1/auth/otp/request", "", map[string]any{"phone": phone})
+	r := e.call("POST", "/api/v1/auth/otp/verify", "", map[string]any{"phone": phone, "code": e.lastCode(phone), "device": device})
+	if r.code != 200 {
+		t.Fatalf("verify: %d %v", r.code, r.body)
+	}
+	access := r.body["access_token"].(string)
+	id := r.body["user"].(map[string]any)["id"].(string)
+	e.call("PUT", "/api/v1/profiles/me", access, map[string]any{"language": "ps", "notification_prefs": map[string]any{"sms": false, "push": true}})
+
+	token := func(client, scope string) string {
+		r := e.call("POST", "/internal/v1/auth/token", "", map[string]any{"client_id": client, "client_secret": testClientSecret, "scope": []string{scope}})
+		if r.code != 200 {
+			t.Fatalf("token %s: %d", client, r.code)
+		}
+		return r.body["access_token"].(string)
+	}
+	notif := token("notification-service", "users:contact")
+	r = e.call("GET", "/internal/v1/users/"+id+"/contact", notif, nil)
+	if r.code != 200 || r.body["phone"] != phone || r.body["language"] != "ps" || r.body["sms_enabled"] != false ||
+		r.body["status"] != "active" || r.hdr.Get("Cache-Control") != "no-store" {
+		t.Fatalf("contact: %d %v", r.code, r.body)
+	}
+	// Attacks: another service, the user's own token, no token, a made-up id.
+	if r := e.call("GET", "/internal/v1/users/"+id+"/contact", token("order-service", "pricing:read"), nil); r.code != 403 {
+		t.Errorf("order-service read a phone number: %d", r.code)
+	}
+	if r := e.call("GET", "/internal/v1/users/"+id+"/contact", access, nil); r.code != 401 && r.code != 403 {
+		t.Errorf("user token read the contact endpoint: %d", r.code)
+	}
+	if r := e.call("GET", "/internal/v1/users/"+id+"/contact", "", nil); r.code != 401 {
+		t.Errorf("no token: %d", r.code)
+	}
+	if r := e.call("GET", "/internal/v1/users/00000000-0000-7000-8000-000000000000/contact", notif, nil); r.code != 404 {
+		t.Errorf("unknown user: %d", r.code)
+	}
+	// order-service cannot even ask identity for the scope.
+	if r := e.call("POST", "/internal/v1/auth/token", "", map[string]any{"client_id": "order-service", "client_secret": testClientSecret, "scope": []string{"users:contact"}}); r.code != 401 {
+		t.Errorf("order-service obtained users:contact: %d", r.code)
 	}
 }
 

@@ -165,3 +165,27 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Nightly three-way reconciliation has not finished for more than 26 hours"
+
+  - name: notifications
+    rules:
+      - alert: NotificationRefusedMismatch
+        expr: sum by (kind) (increase(notification_critical_total[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "An SMS was not sent because event and order disagree ({{ $labels.kind }}): check the order and the event"
+      - alert: NotificationsFailing
+        expr: sum by (template) (increase(notifications_total{result="failed"}[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "SMS {{ $labels.template }} given up after all attempts (or the number is invalid)"
+      - alert: NotificationBacklog
+        expr: max(notification_oldest_due_seconds) > 600
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Due SMS have waited more than 10 minutes (SMS provider, order-service or identity-service unreachable)"
+      - alert: NotificationEventsRejected
+        expr: sum by (event_type) (increase(events_consumed_total{queue="notification-service.events", result="dead_lettered"}[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "notification-service dead-lettered {{ $labels.event_type }}: forged or misrouted event"

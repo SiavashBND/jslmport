@@ -494,7 +494,7 @@ make demo          # up + seed + باز کردن پنل و اپ دمو
 - [x] **M1.5** payment-service: intent، mock gateway (با صفحه پرداخت ساختگی)، callback، verify job
 - [x] **M1.6** provider-engine: interface، mock provider قابل تنظیم، retry/breaker/fallback، polling
 - [x] **M1.7** اتصال Saga: رویدادها بین order ↔ payment ↔ provider + سناریوهای شکست
-- [ ] **M1.8** notification-service: SMS برای پرداخت، تکمیل، شکست/بازپرداخت
+- [x] **M1.8** notification-service: SMS برای پرداخت، تکمیل، شکست/بازپرداخت
 - [ ] **M1.9** admin-service: داشبورد، سفارش‌ها + اکشن‌ها، کاتالوگ، نرخ ارز، providerها، RBAC، audit log
 - [ ] **M1.10** E2E + داشبوردهای Grafana + `make demo`
 - [ ] **M1.11** adapter درگاه پرداخت واقعی و تأمین‌کننده واقعی (بعد از نهایی شدن قرارداد و تأیید حقوقی)

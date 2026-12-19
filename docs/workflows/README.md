@@ -64,7 +64,8 @@ make lint      # golangci-lint + spectral + اعتبارسنجی اسکیمای 
 | کنترل‌های ضدتقلب (مرحله ۶) | ✅ قفل ورود، سقف دستگاه و ساخت حساب، نگه‌داشتن پرداخت مشکوک، سقف سفارش و مقصد، فهرست مسدودی، ثبت غیرقابل‌ویرایش مدیر، بازپرداخت دو نفره ([ADR-0011](../architecture/adr-0011-fraud-controls.md)) — `make smoke` سبز |
 | M1.6 provider-engine | ✅ با تأمین‌کننده آزمایشی و داده نمونه: ثبت قبل از ارسال، بدون تکرار خودکار، وضعیت نامعلوم = در حال بررسی، retry فقط دستی مدیر، callback امضاشده، breaker و محدودیت نرخ، تطبیق شبانه ([ADR-0012](../architecture/adr-0012-provider-engine.md)) — `make smoke` سبز |
 | M1.7 اتصال Saga | ✅ رویدادهای order ↔ payment ↔ provider-engine، بررسی دوم مبلغ و توقف برای بررسی، ارسال idempotent، retry مدیر با توکن خودش، سقف بازپرداخت خودکار قابل تنظیم، صف بازپرداخت، تطبیق بانک و تطبیق سه‌طرفه شبانه ([ADR-0013](../architecture/adr-0013-order-saga.md)) — `make smoke` و `scripts/smoke_saga.sh` سبز |
-| M1.8 notification-service | منتظر تأیید |
+| M1.8 notification-service | ✅ پیامک پرداخت، تکمیل، بررسی، شکست و بازپرداخت به فارسی، دری، پشتو و انگلیسی؛ بررسی «هنوز درست است؟» پیش از ارسال، بدون نگه‌داری شماره و متن، تکرار با backoff، ارائه‌دهنده آزمایشی ([ADR-0014](../architecture/adr-0014-notifications.md)) — `make smoke` و `scripts/smoke_notifications.sh` سبز |
+| M1.9 admin-service | منتظر تأیید |
 
 ## تصمیم‌های باز (از کارفرما)
 

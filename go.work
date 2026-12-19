@@ -9,4 +9,5 @@ use (
 	./services/order-service
 	./services/payment-service
 	./services/provider-engine
+	./services/notification-service
 )

@@ -18,6 +18,9 @@ import (
 	"github.com/siavashbnd/jslmport/shared/go/httpx"
 )
 
+// ScopeContact lets a service read a user's phone number (notification-service).
+const ScopeContact = "users:contact"
+
 type Handler struct {
 	Auth     *app.AuthService
 	Users    *app.UserService
@@ -58,6 +61,11 @@ func (h *Handler) Routes(r chi.Router) {
 	if h.ServiceClients != nil {
 		r.Post("/internal/v1/auth/token", h.serviceToken)
 	}
+	// A user's phone number and language, for notification-service only.
+	r.Route("/internal/v1/users", func(r chi.Router) {
+		r.Use(auth.Middleware(h.Verifier, nil, auth.TypeService), auth.RequireScope(ScopeContact))
+		r.Get("/{id}/contact", h.contact)
+	})
 	if h.DevSMS != nil {
 		r.Get("/internal/v1/dev/sms/last", h.devLastSMS)
 	}
@@ -332,6 +340,21 @@ func (h *Handler) devLastSMS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, msg)
+}
+
+func (h *Handler) contact(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		apperr.Write(w, r, apperr.NotFound("user not found"))
+		return
+	}
+	c, err := h.Users.Contact(r.Context(), id)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, c)
 }
 
 // writeErr adds Retry-After for rate-limit errors.

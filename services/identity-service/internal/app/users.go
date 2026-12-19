@@ -51,6 +51,33 @@ func (s *UserService) Profile(ctx context.Context, id uuid.UUID) (domain.Profile
 	return *p, nil
 }
 
+// Contact is what notification-service needs to text a user: the number,
+// the language and whether they accept SMS. Only that service may read it
+// (scope users:contact); it keeps none of it.
+type Contact struct {
+	UserID     uuid.UUID `json:"user_id"`
+	Phone      string    `json:"phone"`
+	Language   string    `json:"language"`
+	SMSEnabled bool      `json:"sms_enabled"`
+	Status     string    `json:"status"`
+}
+
+func (s *UserService) Contact(ctx context.Context, id uuid.UUID) (Contact, error) {
+	u, err := s.Me(ctx, id)
+	if err != nil {
+		return Contact{}, err
+	}
+	p, err := s.Repo.GetProfile(ctx, id)
+	if err != nil {
+		return Contact{}, err
+	}
+	if p == nil {
+		d := domain.DefaultProfile(id, u.CountryCode)
+		p = &d
+	}
+	return Contact{UserID: u.ID, Phone: u.Phone, Language: p.Language, SMSEnabled: p.NotificationPrefs.SMS, Status: u.Status}, nil
+}
+
 func (s *UserService) UpdateProfile(ctx context.Context, p domain.Profile) (domain.Profile, error) {
 	if err := p.Normalize(); err != nil {
 		return domain.Profile{}, validation(err)

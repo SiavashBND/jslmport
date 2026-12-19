@@ -136,6 +136,13 @@ payment (`0003_refund_queue_and_reconciliation`):
 | `outbox`, `processed_events`, `idempotency_keys` | الگوهای مشترک |
 | schema `mockprov` (`orders`) | دفاتر خود تأمین‌کننده آزمایشی (dev و دمو). در prod استفاده نمی‌شود |
 
+## notification (M1.8)
+
+| جدول | توضیح |
+|---|---|
+| `notifications` | یک ردیف برای هر پیام. `event_id` UNIQUE و `(order_id, template, channel)` UNIQUE (هر نوع پیام برای هر سفارش حداکثر یک بار). `status`: pending / sent / skipped / failed، به‌همراه `skip_reason`، `language`، `parts`، `attempts`، `last_error`، `send_after`، `next_attempt_at`. **شماره تلفن و متن پیام ذخیره نمی‌شود.** trigger `notifications_final`: حذف ممنوع، و فقط ردیف `pending` قابل تغییر است |
+| `processed_events` | الگوی مشترک |
+
 ## قواعد
 
 - پول: `BIGINT` + ستون ارز؛ نرخ: `numeric(20,8)` ([ADR-0004](../architecture/adr-0004-money-model.md)).
