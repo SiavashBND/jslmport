@@ -792,4 +792,13 @@ func TestHoldReleaseTakesTwoPeople(t *testing.T) {
 	if r := e.call("GET", "/internal/v1/orders?order_no=abc", e.admin(), nil); r.code != 400 {
 		t.Fatalf("bad search: %d", r.code)
 	}
+	// Dashboard numbers.
+	st := e.call("GET", "/internal/v1/orders-stats?since="+time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), e.admin(), nil)
+	if st.code != 200 || st.body["total"] != float64(2) || st.body["by_status"].(map[string]any)["Cancelled"] != float64(1) ||
+		st.body["held"] != float64(0) || st.body["pending_approvals"] != float64(0) {
+		t.Fatalf("stats: %d %v", st.code, st.body)
+	}
+	if r := e.call("GET", "/internal/v1/orders-stats?since=2001-01-01T00:00:00Z", e.admin(), nil); r.code != 400 {
+		t.Fatalf("stats range: %d", r.code)
+	}
 }

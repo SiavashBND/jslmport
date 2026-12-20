@@ -459,6 +459,33 @@ paths:
         '422':
           description: NO_PENDING_REFUND_REQUEST.
           content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+  /internal/v1/orders-stats:
+    get:
+      operationId: orderStats
+      summary: Dashboard numbers (admin)
+      description: Orders created since `since` (default start of today, UTC) by status, plus held, stuck and pending two-person requests now. Scope orders:read or admin.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: since, in: query, schema: { $ref: './components/common.yaml#/components/schemas/Timestamp' } }
+      responses:
+        '200':
+          description: Counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [since, by_status, total, held, stuck, pending_approvals]
+                properties:
+                  since: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+                  by_status: { type: object, additionalProperties: { type: integer } }
+                  total: { type: integer }
+                  held: { type: integer }
+                  stuck: { type: integer }
+                  pending_approvals: { type: integer }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
   /internal/v1/approvals:
     get:
       operationId: listApprovals

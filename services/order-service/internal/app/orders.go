@@ -265,6 +265,9 @@ func (s *Service) List(ctx context.Context, q ListQuery) ([]domain.Order, *Curso
 	return items, &Cursor{CreatedAt: last.CreatedAt, ID: last.ID}, nil
 }
 
+// StuckAfterDuration is how long a step may take before it counts as stuck.
+func (s *Service) StuckAfterDuration() time.Duration { return s.stuckAfter() }
+
 func (s *Service) stuckAfter() time.Duration {
 	if s.StuckAfter > 0 {
 		return s.StuckAfter

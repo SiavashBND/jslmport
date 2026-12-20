@@ -172,6 +172,7 @@ type Repository interface {
 	PendingRefundApproval(ctx context.Context, orderID uuid.UUID) (*RefundApproval, error)
 	PendingApproval(ctx context.Context, orderID uuid.UUID, kind string) (*RefundApproval, error)
 	ListApprovals(ctx context.Context, q ApprovalQuery) ([]RefundApproval, error)
+	Stats(ctx context.Context, since, stuckBefore time.Time) (Stats, error)
 	DecideRefundApproval(ctx context.Context, ra RefundApproval, audit *AuditEntry) error
 
 	// Three-way reconciliation.
@@ -236,4 +237,16 @@ type PaymentRecord struct {
 // PaymentLister pages payment-service's payments created in [from, to).
 type PaymentLister interface {
 	ListPayments(ctx context.Context, from, to time.Time, cursor string) ([]PaymentRecord, string, error)
+}
+
+// Stats feeds the admin dashboard: orders created since a time, by status,
+// and what waits on a person now.
+type Stats struct {
+	Since    time.Time      `json:"since"`
+	ByStatus map[string]int `json:"by_status"`
+	Total    int            `json:"total"`
+	Held     int            `json:"held"`
+	Stuck    int            `json:"stuck"`
+	// PendingApprovals: refund and release requests waiting for a second person.
+	PendingApprovals int `json:"pending_approvals"`
 }

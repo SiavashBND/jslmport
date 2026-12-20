@@ -287,3 +287,32 @@ func (r *Repo) UnpaidBefore(ctx context.Context, t time.Time, limit int) ([]uuid
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
+
+// Stats counts orders created since `since` by status, plus what waits on a
+// person now (same definition of stuck as List).
+func (r *Repo) Stats(ctx context.Context, since, stuckBefore time.Time) (app.Stats, error) {
+	st := app.Stats{Since: since.UTC(), ByStatus: map[string]int{}}
+	rows, err := r.pool.Query(ctx, `SELECT status, count(*) FROM orders WHERE created_at >= $1 GROUP BY status`, since)
+	if err != nil {
+		return st, err
+	}
+	for rows.Next() {
+		var s string
+		var n int
+		if err := rows.Scan(&s, &n); err != nil {
+			rows.Close()
+			return st, err
+		}
+		st.ByStatus[s], st.Total = n, st.Total+n
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return st, err
+	}
+	err = r.pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM orders WHERE held_at IS NOT NULL),
+		(SELECT count(*) FROM orders WHERE status = 'SupplierFailed' OR held_at IS NOT NULL OR supplier_review IS NOT NULL
+			OR (status IN ('Paid', 'Processing', 'RefundPending') AND updated_at < $1)),
+		(SELECT count(*) FROM refund_approvals WHERE status = 'pending')`, stuckBefore).Scan(&st.Held, &st.Stuck, &st.PendingApprovals)
+	return st, err
+}

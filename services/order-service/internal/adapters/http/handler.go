@@ -63,6 +63,10 @@ func (h *Handler) Routes(r chi.Router) {
 		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/hold/release/approve", h.holdReleaseApprove)
 		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/hold/release/reject", h.holdReleaseReject)
 	})
+	r.Route("/internal/v1/orders-stats", func(r chi.Router) {
+		r.Use(auth.Middleware(h.Verifier, nil, auth.TypeService))
+		r.With(auth.RequireScope(ScopeRead, ScopeAdmin)).Get("/", h.stats)
+	})
 	r.Route("/internal/v1/approvals", func(r chi.Router) {
 		r.Use(auth.Middleware(h.Verifier, nil, auth.TypeService))
 		r.With(auth.RequireScope(ScopeAdmin)).Get("/", h.listApprovals)
@@ -600,6 +604,26 @@ func (h *Handler) holdReleaseApprove(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) holdReleaseReject(w http.ResponseWriter, r *http.Request) {
 	h.holdReleaseDecide(w, r, false)
+}
+
+// stats: orders since ?since= (default: start of today UTC), for the dashboard.
+func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if v := r.URL.Query().Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil || t.After(now) || now.Sub(t) > 92*24*time.Hour {
+			apperr.Write(w, r, apperr.Validation("invalid since", map[string]any{"since": "RFC 3339 time within the last 92 days"}))
+			return
+		}
+		since = t
+	}
+	st, err := h.Svc.Repo.Stats(r.Context(), since, now.Add(-h.Svc.StuckAfterDuration()))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, st)
 }
 
 // listApprovals pages two-person requests (refunds and hold releases).
