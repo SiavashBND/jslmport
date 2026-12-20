@@ -212,6 +212,10 @@ paths:
           in: query
           description: Only orders held for review (payment or top-up did not match the order).
           schema: { type: boolean }
+        - name: order_no
+          in: query
+          description: A full order number (ORD-YYYYMMDD-NNNNNN) or the short reference from an SMS (123 or #123).
+          schema: { type: string, maxLength: 40 }
         - $ref: './components/common.yaml#/components/parameters/Cursor'
         - $ref: './components/common.yaml#/components/parameters/Limit'
       responses:
@@ -384,6 +388,104 @@ paths:
         '422':
           description: NO_PENDING_REFUND_REQUEST.
           content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+  /internal/v1/orders/{id}/hold/release:
+    post:
+      operationId: requestHoldRelease
+      summary: Ask to release a held order (admin, first of two)
+      description: |
+        Records a request to lift the hold. Nothing changes until a second,
+        different admin approves. After release the order follows its normal
+        rules again (a paid order is sent to the supplier). Requires scope admin.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrderID'
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AdminIP'
+      requestBody: { $ref: '#/components/requestBodies/AdminAction' }
+      responses:
+        '202':
+          description: Request recorded, waiting for a second admin.
+          content: { application/json: { schema: { $ref: '#/components/schemas/RefundRequest' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422':
+          description: ORDER_NOT_HELD.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+  /internal/v1/orders/{id}/hold/release/approve:
+    post:
+      operationId: approveHoldRelease
+      summary: Approve the pending release (admin, second of two)
+      description: Lifts the hold, in one transaction with the decision and its audit entry. The approver must differ from the requester (403 SAME_ADMIN_NOT_ALLOWED).
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrderID'
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AdminIP'
+      requestBody: { $ref: '#/components/requestBodies/AdminAction' }
+      responses:
+        '200': { $ref: '#/components/responses/HoldReleaseDecision' }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422':
+          description: NO_PENDING_REFUND_REQUEST (no release waiting) or ORDER_NOT_HELD.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+  /internal/v1/orders/{id}/hold/release/reject:
+    post:
+      operationId: rejectHoldRelease
+      summary: Reject the pending release (admin)
+      description: Closes the request; the order stays held. Audited. Same two-person rule.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/OrderID'
+        - $ref: './components/common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AdminIP'
+      requestBody: { $ref: '#/components/requestBodies/AdminAction' }
+      responses:
+        '200': { $ref: '#/components/responses/HoldReleaseDecision' }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422':
+          description: NO_PENDING_REFUND_REQUEST.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+  /internal/v1/approvals:
+    get:
+      operationId: listApprovals
+      summary: Two-person requests (refunds and hold releases)
+      description: Newest first. Scope admin.
+      tags: [orders-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected] } }
+        - { name: kind, in: query, schema: { type: string, enum: [refund, release_hold] } }
+        - { name: order_id, in: query, schema: { $ref: './components/common.yaml#/components/schemas/UUID' } }
+        - { name: cursor, in: query, description: Last id of the previous page., schema: { $ref: './components/common.yaml#/components/schemas/UUID' } }
+        - $ref: './components/common.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/RefundRequest' } }
+                  next_cursor: { type: [string, 'null'] }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
   /internal/v1/risk/blocks:
     get:
       operationId: listBlocks
@@ -637,6 +739,16 @@ components:
       description: The admin's own IP as seen by the admin panel (stored in the audit log).
       schema: { type: string, maxLength: 64 }
   responses:
+    HoldReleaseDecision:
+      description: The order and the decided release request.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [order, request]
+            properties:
+              order: { $ref: '#/components/schemas/Order' }
+              request: { $ref: '#/components/schemas/RefundRequest' }
     RefundDecision:
       description: The order and the decided request.
       content:
@@ -676,9 +788,11 @@ components:
   schemas:
     RefundRequest:
       type: object
-      required: [id, order_id, requested_by, reason, status, decided_by, decision_note, created_at, decided_at]
+      description: A two-person request (refund, or release of a held order).
+      required: [id, kind, order_id, requested_by, reason, status, decided_by, decision_note, created_at, decided_at]
       properties:
         id: { type: string, format: uuid }
+        kind: { type: string, enum: [refund, release_hold] }
         order_id: { type: string, format: uuid }
         requested_by: { type: string }
         reason: { type: string }

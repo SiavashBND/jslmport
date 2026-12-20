@@ -76,3 +76,28 @@ func TestFormatOrderNo(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestOrderRefAndSearch(t *testing.T) {
+	for in, want := range map[string]string{
+		"ORD-20261219-000123": "123", "ORD-20261219-1234567": "1234567", "ORD-20261219-000000": "ORD-20261219-000000", "x": "x",
+	} {
+		if got := OrderRef(in); got != want {
+			t.Errorf("ref %q: %q", in, got)
+		}
+	}
+	for _, tc := range []struct{ in, exact, suffix string }{
+		{"ORD-20261219-000123", "ORD-20261219-000123", ""},
+		{" ord-20261219-000123 ", "ORD-20261219-000123", ""},
+		{"123", "", "-000123"}, {"#123", "", "-000123"}, {"000123", "", "-000123"}, {"1234567", "", "-1234567"},
+	} {
+		e, s, ok := OrderSearch(tc.in)
+		if !ok || e != tc.exact || s != tc.suffix {
+			t.Errorf("%q: %q %q %v", tc.in, e, s, ok)
+		}
+	}
+	for _, bad := range []string{"", "0", "#", "abc", "ORD-2026-1", "12345678901234", "1 2"} {
+		if _, _, ok := OrderSearch(bad); ok {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

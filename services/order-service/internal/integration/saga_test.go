@@ -17,6 +17,7 @@ import (
 
 	eventsadapter "github.com/siavashbnd/jslmport/services/order-service/internal/adapters/events"
 	"github.com/siavashbnd/jslmport/services/order-service/internal/app"
+	"github.com/siavashbnd/jslmport/services/order-service/internal/domain"
 	"github.com/siavashbnd/jslmport/shared/go/auth"
 	"github.com/siavashbnd/jslmport/shared/go/events"
 	"github.com/siavashbnd/jslmport/shared/go/pgxutil"
@@ -717,4 +718,78 @@ func itoa(n int) string { return strconv.Itoa(n) }
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// A held order is released only by two different people; the request, the
+// decision and the release are in the immutable admin audit; the order is
+// then movable again. Search by the short reference from the SMS works.
+func TestHoldReleaseTakesTwoPeople(t *testing.T) {
+	e := setup(t)
+	user := uuid.New()
+	act := func(path, who, k string) resp {
+		return e.call("POST", "/internal/v1/orders/"+path, e.admin(), map[string]any{"admin_id": who, "reason": "checked with the bank"}, key(k))
+	}
+	free, _ := e.awaiting(user, "h0")
+	if r := act(free+"/hold/release", "ops-1", "k0"); r.code != 422 || r.errCode() != app.CodeOrderNotHeld {
+		t.Fatalf("release of a free order: %d %v", r.code, r.body)
+	}
+	id, payment := e.awaiting(user, "h1")
+	e.mustDeliver(e.event("payment-service", "PaymentSucceeded", paySucceeded(id, payment, user, payAmount-1000)))
+	if review(e.get(id))["held_reason"] != "paid_amount_mismatch" {
+		t.Fatal("not held")
+	}
+	if r := act(id+"/hold/release/approve", "ops-2", "k1"); r.code != 422 || r.errCode() != app.CodeNoPendingApproval {
+		t.Fatalf("approve without request: %d %v", r.code, r.body)
+	}
+	if r := act(id+"/hold/release", "ops-1", "k2"); r.code != 202 || r.body["kind"] != "release_hold" || r.body["status"] != "pending" {
+		t.Fatalf("request: %d %v", r.code, r.body)
+	}
+	if r := act(id+"/hold/release", "ops-3", "k3"); r.code != 409 || r.errCode() != app.CodeApprovalPending {
+		t.Fatalf("second request: %d %v", r.code, r.body)
+	}
+	if r := act(id+"/hold/release/approve", " OPS-1 ", "k4"); r.code != 403 || r.errCode() != app.CodeSameAdmin {
+		t.Fatalf("self-approval: %d %v", r.code, r.body)
+	}
+	if r := act(id+"/hold/release/reject", "ops-2", "k6"); r.code != 200 || review(r.body["order"].(map[string]any))["held_reason"] != "paid_amount_mismatch" {
+		t.Fatalf("reject: %d %v", r.code, r.body)
+	}
+	act(id+"/hold/release", "ops-1", "k7")
+	r := act(id+"/hold/release/approve", "fin-1", "k8")
+	if r.code != 200 || review(r.body["order"].(map[string]any))["held_reason"] != nil || r.body["request"].(map[string]any)["decided_by"] != "fin-1" {
+		t.Fatalf("approve: %d %v", r.code, r.body)
+	}
+	if n := e.count(`SELECT count(*) FROM admin_audit WHERE target_id = $1 AND action LIKE 'hold.%'`, id); n != 4 {
+		t.Fatalf("audit entries: %d", n)
+	}
+	if n := e.count(`SELECT count(*) FROM refund_approvals WHERE order_id = $1 AND decided_by = requested_by`, id); n != 0 {
+		t.Fatal("approver equals requester")
+	}
+	// Released: the order follows the normal rules again.
+	if r := e.call("POST", "/internal/v1/orders/"+id+"/cancel", e.admin(), map[string]any{"admin_id": "ops-1", "reason": "buyer asked"}); r.code != 200 {
+		t.Fatalf("cancel after release: %d %v", r.code, r.body)
+	}
+	lst := e.call("GET", "/internal/v1/approvals?kind=release_hold&order_id="+id, e.admin(), nil)
+	if items := lst.body["items"].([]any); lst.code != 200 || len(items) != 2 {
+		t.Fatalf("approvals: %d %v", lst.code, lst.body)
+	}
+	for _, q := range []string{"status=open", "kind=x", "order_id=1"} {
+		if r := e.call("GET", "/internal/v1/approvals?"+q, e.admin(), nil); r.code != 400 {
+			t.Fatalf("approvals %s: %d", q, r.code)
+		}
+	}
+	if r := e.call("GET", "/internal/v1/approvals", e.token("svc:notification-service", auth.TypeService, "orders:read"), nil); r.code != 403 {
+		t.Fatalf("approvals without admin: %d", r.code)
+	}
+	// Search by full number and by the SMS reference.
+	no := e.get(id)["order_no"].(string)
+	ref := domain.OrderRef(no)
+	for _, s := range []string{no, ref, "%23" + ref, "000" + ref} {
+		r := e.call("GET", "/internal/v1/orders?order_no="+s, e.admin(), nil)
+		if items := r.body["items"].([]any); r.code != 200 || len(items) != 1 || items[0].(map[string]any)["id"] != id {
+			t.Fatalf("search %q: %d %v", s, r.code, r.body)
+		}
+	}
+	if r := e.call("GET", "/internal/v1/orders?order_no=abc", e.admin(), nil); r.code != 400 {
+		t.Fatalf("bad search: %d", r.code)
+	}
 }

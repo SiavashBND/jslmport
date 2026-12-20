@@ -151,6 +151,11 @@ func (r *Repo) SaveSaga(ctx context.Context, o domain.Order, prevVersion int, ev
 		if err := updateOrder(ctx, tx, o, prevVersion); err != nil {
 			return err
 		}
+		if x.Approval != nil {
+			if err := decideApproval(ctx, tx, *x.Approval); err != nil {
+				return err
+			}
+		}
 		if x.Audit != nil {
 			if err := appendAudit(ctx, tx, x.Audit); err != nil {
 				return err
@@ -226,6 +231,12 @@ func (r *Repo) List(ctx context.Context, q app.ListQuery) ([]domain.Order, error
 	}
 	if q.Held {
 		where = append(where, "held_at IS NOT NULL")
+	}
+	if q.OrderNo != "" {
+		where = append(where, "order_no = "+arg(q.OrderNo))
+	}
+	if q.OrderNoSuffix != "" {
+		where = append(where, "order_no LIKE '%' || "+arg(q.OrderNoSuffix))
 	}
 	if q.Stuck {
 		// Waiting on a person, or on a step that should have finished.

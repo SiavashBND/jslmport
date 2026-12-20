@@ -34,6 +34,7 @@ const (
 	// (blocklist, many accounts for one number) refused them.
 	CodeOrderRefused       = "ORDER_REFUSED"
 	CodeSameAdmin          = "SAME_ADMIN_NOT_ALLOWED"
+	CodeOrderNotHeld       = "ORDER_NOT_HELD"
 	CodeNoPendingApproval  = "NO_PENDING_REFUND_REQUEST"
 	CodeApprovalPending    = "REFUND_REQUEST_ALREADY_PENDING"
 	CodeAuditChainBroken   = "AUDIT_CHAIN_BROKEN"
@@ -403,8 +404,17 @@ func (s *Service) VerifyAudit(ctx context.Context) (AuditVerification, error) {
 
 // ---- refunds with two-person approval --------------------------------------------
 
+// Kinds of two-person request.
+const (
+	ApprovalRefund      = "refund"
+	ApprovalReleaseHold = "release_hold"
+)
+
+// RefundApproval is a two-person request: a refund, or (M1.9) the release
+// of a held order.
 type RefundApproval struct {
 	ID           uuid.UUID  `json:"id"`
+	Kind         string     `json:"kind"`
 	OrderID      uuid.UUID  `json:"order_id"`
 	RequestedBy  string     `json:"requested_by"`
 	Reason       string     `json:"reason"`
@@ -433,7 +443,7 @@ func (s *Service) RequestRefund(ctx context.Context, id uuid.UUID, a Admin, reas
 		return RefundApproval{}, apperr.New(http.StatusConflict, CodeOrderHeld, "the order is held for review").
 			WithDetails(map[string]any{"reason": *o.HeldReason})
 	}
-	ra := RefundApproval{ID: uuid.Must(uuid.NewV7()), OrderID: id, RequestedBy: a.ID, Reason: reason, Status: "pending", CreatedAt: s.now()}
+	ra := RefundApproval{ID: uuid.Must(uuid.NewV7()), Kind: ApprovalRefund, OrderID: id, RequestedBy: a.ID, Reason: reason, Status: "pending", CreatedAt: s.now()}
 	audit := s.audit(ctx, a, "refund.requested", "order", id.String(), reason, map[string]any{"status": o.Status}, ra)
 	if err := s.Repo.CreateRefundApproval(ctx, ra, audit); err != nil {
 		if errors.Is(err, ErrDuplicate) {
@@ -485,6 +495,91 @@ func (s *Service) DecideRefund(ctx context.Context, id uuid.UUID, a Admin, appro
 		return domain.Order{}, RefundApproval{}, err
 	}
 	return o, decided, nil
+}
+
+// ---- releasing held orders, two-person (M1.9) ------------------------------------
+
+// ApprovalQuery filters ListApprovals.
+type ApprovalQuery struct {
+	Status, Kind string
+	OrderID      *uuid.UUID
+	Cursor       *uuid.UUID
+	Limit        int
+}
+
+func (s *Service) ListApprovals(ctx context.Context, q ApprovalQuery) ([]RefundApproval, error) {
+	return s.Repo.ListApprovals(ctx, q)
+}
+
+// RequestHoldRelease records a request to release a held order. Nothing
+// changes until a second, different admin approves it. Releasing only lifts
+// the stop: the order then follows its normal rules again (a paid order is
+// sent to the supplier, a failed one can be retried or refunded), so two
+// people must agree that the reason for the hold is resolved.
+func (s *Service) RequestHoldRelease(ctx context.Context, id uuid.UUID, a Admin, reason string) (RefundApproval, error) {
+	o, err := s.Get(ctx, id, nil)
+	if err != nil {
+		return RefundApproval{}, err
+	}
+	if o.HeldReason == nil {
+		return RefundApproval{}, apperr.BusinessRule(CodeOrderNotHeld, "the order is not held")
+	}
+	ra := RefundApproval{ID: uuid.Must(uuid.NewV7()), Kind: ApprovalReleaseHold, OrderID: id, RequestedBy: a.ID,
+		Reason: reason, Status: "pending", CreatedAt: s.now()}
+	audit := s.audit(ctx, a, "hold.release_requested", "order", id.String(), reason,
+		map[string]any{"status": o.Status, "held_reason": *o.HeldReason}, ra)
+	if err := s.Repo.CreateRefundApproval(ctx, ra, audit); err != nil {
+		if errors.Is(err, ErrDuplicate) {
+			return RefundApproval{}, apperr.New(http.StatusConflict, CodeApprovalPending, "a release request for this order is already waiting for approval")
+		}
+		return RefundApproval{}, err
+	}
+	return ra, nil
+}
+
+// DecideHoldRelease approves (lifting the hold) or rejects the pending
+// release request. The approver must not be the requester.
+func (s *Service) DecideHoldRelease(ctx context.Context, id uuid.UUID, a Admin, approve bool, note string) (domain.Order, RefundApproval, error) {
+	ra, err := s.Repo.PendingApproval(ctx, id, ApprovalReleaseHold)
+	if err != nil {
+		return domain.Order{}, RefundApproval{}, err
+	}
+	if ra == nil {
+		return domain.Order{}, RefundApproval{}, apperr.BusinessRule(CodeNoPendingApproval, "no release request is waiting for approval")
+	}
+	if strings.EqualFold(strings.TrimSpace(ra.RequestedBy), strings.TrimSpace(a.ID)) {
+		return domain.Order{}, RefundApproval{}, apperr.New(http.StatusForbidden, CodeSameAdmin, "the admin who requested the release cannot approve it")
+	}
+	now := s.now()
+	decided := *ra
+	decided.Status, decided.DecidedBy, decided.DecisionNote, decided.DecidedAt = "rejected", &a.ID, &note, &now
+	if !approve {
+		audit := s.audit(ctx, a, "hold.release_rejected", "order", id.String(), note, ra, decided)
+		if err := s.Repo.DecideRefundApproval(ctx, decided, audit); err != nil {
+			return domain.Order{}, RefundApproval{}, err
+		}
+		o, err := s.Get(ctx, id, nil)
+		return o, decided, err
+	}
+	decided.Status = "approved"
+	var out domain.Order
+	err = s.updateSaga(ctx, id, func(o *domain.Order) (bool, []Event, SaveExtras, error) {
+		if o.HeldReason == nil {
+			return false, nil, SaveExtras{}, apperr.BusinessRule(CodeOrderNotHeld, "the order is not held")
+		}
+		before := map[string]any{"status": o.Status, "held_reason": *o.HeldReason, "held_at": o.HeldAt, "request": ra}
+		o.HeldReason, o.HeldAt = nil, nil
+		out = *o
+		return true, nil, SaveExtras{
+			Audit:    s.audit(ctx, a, "hold.released", "order", id.String(), note, before, map[string]any{"status": o.Status, "held_reason": nil}),
+			Approval: &decided,
+		}, nil
+	})
+	if err != nil {
+		return domain.Order{}, RefundApproval{}, err
+	}
+	s.Log.WarnContext(ctx, "held order released by two admins", "order_id", id, "requested_by", ra.RequestedBy, "approved_by", a.ID)
+	return out, decided, nil
 }
 
 // ---- unpaid timeout, payment-aware ------------------------------------------------

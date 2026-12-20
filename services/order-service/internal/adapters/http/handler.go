@@ -58,6 +58,14 @@ func (h *Handler) Routes(r chi.Router) {
 		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/refund", h.refund)
 		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/refund/approve", h.refundApprove)
 		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/refund/reject", h.refundReject)
+		// Releasing a held order also takes two different admins.
+		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/hold/release", h.holdRelease)
+		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/hold/release/approve", h.holdReleaseApprove)
+		r.With(auth.RequireScope(ScopeAdmin), idem).Post("/{id}/hold/release/reject", h.holdReleaseReject)
+	})
+	r.Route("/internal/v1/approvals", func(r chi.Router) {
+		r.Use(auth.Middleware(h.Verifier, nil, auth.TypeService))
+		r.With(auth.RequireScope(ScopeAdmin)).Get("/", h.listApprovals)
 	})
 
 	r.Route("/internal/v1/risk", func(r chi.Router) {
@@ -420,6 +428,14 @@ func (h *Handler) listAll(w http.ResponseWriter, r *http.Request) {
 	}
 	q.Stuck = v.Get("stuck") == "true"
 	q.Held = v.Get("held") == "true"
+	if s := v.Get("order_no"); s != "" {
+		exact, suffix, ok := domain.OrderSearch(s)
+		if !ok {
+			apperr.Write(w, r, apperr.Validation("invalid query", map[string]any{"order_no": "an order number (ORD-YYYYMMDD-NNNNNN) or the short reference from an SMS (123 or #123)"}))
+			return
+		}
+		q.OrderNo, q.OrderNoSuffix = exact, suffix
+	}
 	h.writePage(w, r, q, toOrderAdmin)
 }
 
@@ -542,6 +558,89 @@ func (h *Handler) refundDecide(w http.ResponseWriter, r *http.Request, approve b
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"order": toOrderAdmin(o), "refund_request": ra})
+}
+
+// holdRelease records a request to release a held order (202).
+func (h *Handler) holdRelease(w http.ResponseWriter, r *http.Request) {
+	id, ok := orderID(w, r)
+	if !ok {
+		return
+	}
+	a, ok := readAdminAction(w, r)
+	if !ok {
+		return
+	}
+	ra, err := h.Svc.RequestHoldRelease(r.Context(), id, admin(r, a), strings.TrimSpace(a.Reason))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusAccepted, ra)
+}
+
+func (h *Handler) holdReleaseDecide(w http.ResponseWriter, r *http.Request, approve bool) {
+	id, ok := orderID(w, r)
+	if !ok {
+		return
+	}
+	a, ok := readAdminAction(w, r)
+	if !ok {
+		return
+	}
+	o, ra, err := h.Svc.DecideHoldRelease(r.Context(), id, admin(r, a), approve, strings.TrimSpace(a.Reason))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"order": toOrderAdmin(o), "request": ra})
+}
+
+func (h *Handler) holdReleaseApprove(w http.ResponseWriter, r *http.Request) {
+	h.holdReleaseDecide(w, r, true)
+}
+func (h *Handler) holdReleaseReject(w http.ResponseWriter, r *http.Request) {
+	h.holdReleaseDecide(w, r, false)
+}
+
+// listApprovals pages two-person requests (refunds and hold releases).
+func (h *Handler) listApprovals(w http.ResponseWriter, r *http.Request) {
+	v := r.URL.Query()
+	q := app.ApprovalQuery{Status: v.Get("status"), Kind: v.Get("kind"), Limit: limitParam(r)}
+	bad := map[string]any{}
+	if q.Status != "" && q.Status != "pending" && q.Status != "approved" && q.Status != "rejected" {
+		bad["status"] = "pending, approved or rejected"
+	}
+	if q.Kind != "" && q.Kind != app.ApprovalRefund && q.Kind != app.ApprovalReleaseHold {
+		bad["kind"] = "refund or release_hold"
+	}
+	for name, dst := range map[string]**uuid.UUID{"order_id": &q.OrderID, "cursor": &q.Cursor} {
+		if s := v.Get(name); s != "" {
+			u, err := uuid.Parse(s)
+			if err != nil {
+				bad[name] = "must be a uuid"
+				continue
+			}
+			*dst = &u
+		}
+	}
+	if len(bad) > 0 {
+		apperr.Write(w, r, apperr.Validation("invalid query", bad))
+		return
+	}
+	items, err := h.Svc.ListApprovals(r.Context(), q)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	var next *string
+	if len(items) == q.Limit && q.Limit > 0 {
+		c := items[len(items)-1].ID.String()
+		next = &c
+	}
+	if items == nil {
+		items = []app.RefundApproval{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
 }
 
 func (h *Handler) refundApprove(w http.ResponseWriter, r *http.Request) { h.refundDecide(w, r, true) }

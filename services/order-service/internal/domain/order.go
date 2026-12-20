@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -150,6 +152,38 @@ func ValidateRecipient(msisdn string) error {
 // FormatOrderNo builds the human-facing order number, e.g. ORD-20261208-000123.
 func FormatOrderNo(day time.Time, seq int64) string {
 	return fmt.Sprintf("ORD-%s-%06d", day.UTC().Format("20060102"), seq)
+}
+
+// OrderRef is the short reference shown in SMS: the order number's global
+// sequence without leading zeros (ORD-20261208-000123 -> 123).
+func OrderRef(orderNo string) string {
+	if m := orderNoRE.FindStringSubmatch(orderNo); m != nil {
+		if ref := strings.TrimLeft(m[1], "0"); ref != "" {
+			return ref
+		}
+	}
+	return orderNo
+}
+
+var (
+	orderNoRE  = regexp.MustCompile(`^ORD-\d{8}-(\d{6,})$`)
+	orderRefRE = regexp.MustCompile(`^#?0*([1-9]\d{0,11})$`)
+)
+
+// OrderSearch turns what a person typed (a full order number, or the short
+// reference from an SMS: 123 or #123) into an exact number or a suffix.
+func OrderSearch(s string) (exact, suffix string, ok bool) {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	if orderNoRE.MatchString(s) {
+		return s, "", true
+	}
+	if m := orderRefRE.FindStringSubmatch(s); m != nil {
+		n, err := strconv.ParseInt(m[1], 10, 64)
+		if err == nil {
+			return "", fmt.Sprintf("-%06d", n), true
+		}
+	}
+	return "", "", false
 }
 
 // orderNamespace makes order ids deterministic per (user, Idempotency-Key):

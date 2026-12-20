@@ -198,12 +198,13 @@ func (r *Repo) WalkAudit(ctx context.Context, fn func(app.AuditEntry) bool) erro
 
 // ---- two-person refunds -----------------------------------------------------
 
-const approvalCols = `id, order_id, requested_by, reason, status, decided_by, decision_note, created_at, decided_at`
+const approvalCols = `id, order_id, requested_by, reason, status, decided_by, decision_note, created_at, decided_at, kind`
 
 func (r *Repo) CreateRefundApproval(ctx context.Context, ra app.RefundApproval, audit *app.AuditEntry) error {
 	err := pgxutil.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO refund_approvals (`+approvalCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-			ra.ID, ra.OrderID, ra.RequestedBy, ra.Reason, ra.Status, ra.DecidedBy, ra.DecisionNote, ra.CreatedAt, ra.DecidedAt); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO refund_approvals (`+approvalCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			ra.ID, ra.OrderID, ra.RequestedBy, ra.Reason, ra.Status, ra.DecidedBy, ra.DecisionNote, ra.CreatedAt, ra.DecidedAt,
+			approvalKind(ra.Kind)); err != nil {
 			return err
 		}
 		return appendAudit(ctx, tx, audit)
@@ -214,10 +215,27 @@ func (r *Repo) CreateRefundApproval(ctx context.Context, ra app.RefundApproval, 
 	return err
 }
 
-func (r *Repo) PendingRefundApproval(ctx context.Context, orderID uuid.UUID) (*app.RefundApproval, error) {
+func approvalKind(k string) string {
+	if k == "" {
+		return app.ApprovalRefund
+	}
+	return k
+}
+
+func scanApproval(row pgx.Row) (app.RefundApproval, error) {
 	var ra app.RefundApproval
-	err := pgxutil.DB(ctx, r.pool).QueryRow(ctx, `SELECT `+approvalCols+` FROM refund_approvals WHERE order_id = $1 AND status = 'pending'`, orderID).
-		Scan(&ra.ID, &ra.OrderID, &ra.RequestedBy, &ra.Reason, &ra.Status, &ra.DecidedBy, &ra.DecisionNote, &ra.CreatedAt, &ra.DecidedAt)
+	err := row.Scan(&ra.ID, &ra.OrderID, &ra.RequestedBy, &ra.Reason, &ra.Status, &ra.DecidedBy, &ra.DecisionNote,
+		&ra.CreatedAt, &ra.DecidedAt, &ra.Kind)
+	return ra, err
+}
+
+func (r *Repo) PendingRefundApproval(ctx context.Context, orderID uuid.UUID) (*app.RefundApproval, error) {
+	return r.PendingApproval(ctx, orderID, app.ApprovalRefund)
+}
+
+func (r *Repo) PendingApproval(ctx context.Context, orderID uuid.UUID, kind string) (*app.RefundApproval, error) {
+	ra, err := scanApproval(pgxutil.DB(ctx, r.pool).QueryRow(ctx,
+		`SELECT `+approvalCols+` FROM refund_approvals WHERE order_id = $1 AND kind = $2 AND status = 'pending'`, orderID, kind))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -225,6 +243,26 @@ func (r *Repo) PendingRefundApproval(ctx context.Context, orderID uuid.UUID) (*a
 		return nil, err
 	}
 	return &ra, nil
+}
+
+// ListApprovals pages two-person requests, newest first (cursor: id).
+func (r *Repo) ListApprovals(ctx context.Context, q app.ApprovalQuery) ([]app.RefundApproval, error) {
+	sql := `SELECT ` + approvalCols + ` FROM refund_approvals WHERE ($1 = '' OR status = $1) AND ($2 = '' OR kind = $2)
+		AND ($3::uuid IS NULL OR order_id = $3) AND ($4::uuid IS NULL OR id < $4) ORDER BY id DESC LIMIT $5`
+	rows, err := pgxutil.DB(ctx, r.pool).Query(ctx, sql, q.Status, q.Kind, q.OrderID, q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []app.RefundApproval
+	for rows.Next() {
+		ra, err := scanApproval(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ra)
+	}
+	return out, rows.Err()
 }
 
 // decideApproval closes a pending request; it fails if someone decided it first.

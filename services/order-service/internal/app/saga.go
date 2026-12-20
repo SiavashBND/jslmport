@@ -398,7 +398,7 @@ func (s *Service) applyRefundPolicy(ctx context.Context, id uuid.UUID, why strin
 	refundDecisions.WithLabelValues("needs_approval").Inc()
 	reason := fmt.Sprintf("%s; refund needs a person's approval (amount %d IRR is above the automatic limit of %d IRR)",
 		why, o.PayAmount.Amount, limit)
-	ra := RefundApproval{ID: uuid.Must(uuid.NewV7()), OrderID: id, RequestedBy: SystemActor, Reason: reason,
+	ra := RefundApproval{ID: uuid.Must(uuid.NewV7()), Kind: ApprovalRefund, OrderID: id, RequestedBy: SystemActor, Reason: reason,
 		Status: "pending", CreatedAt: s.now()}
 	audit := s.audit(ctx, sys, "refund.requested", "order", id.String(), reason,
 		map[string]any{"status": o.Status, "amount": o.PayAmount}, ra)

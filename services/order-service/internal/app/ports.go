@@ -117,8 +117,12 @@ type ListQuery struct {
 	Stuck      bool
 	Held       bool
 	StuckAfter time.Time
-	After      *Cursor
-	Limit      int
+	// OrderNo: the full order number (exact) or, from the short reference
+	// in SMS (#123), its suffix "-000123".
+	OrderNo       string
+	OrderNoSuffix string
+	After         *Cursor
+	Limit         int
 }
 
 // Cursor is the position after the last item of a page (newest first).
@@ -166,6 +170,8 @@ type Repository interface {
 	// Two-person refunds. CreateRefundApproval returns ErrDuplicate when one is pending.
 	CreateRefundApproval(ctx context.Context, ra RefundApproval, audit *AuditEntry) error
 	PendingRefundApproval(ctx context.Context, orderID uuid.UUID) (*RefundApproval, error)
+	PendingApproval(ctx context.Context, orderID uuid.UUID, kind string) (*RefundApproval, error)
+	ListApprovals(ctx context.Context, q ApprovalQuery) ([]RefundApproval, error)
 	DecideRefundApproval(ctx context.Context, ra RefundApproval, audit *AuditEntry) error
 
 	// Three-way reconciliation.
