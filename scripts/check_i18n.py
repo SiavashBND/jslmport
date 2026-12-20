@@ -12,10 +12,14 @@ PATH = pathlib.Path(__file__).resolve().parent.parent / "contracts/i18n/messages
 PH = re.compile(r"\{([a-z_]+)\}")
 SECTIONS = ("sms", "order_status", "errors", "app")
 # Longest realistic values: order numbers are ORD-YYYYMMDD-NNNNNN, msisdn is masked.
-SAMPLE = {"order_no": "ORD-20261219-000123", "amount": "1,250,000", "msisdn": "+9379***4567",
+# order_ref is the short order reference (sequence of ORD-YYYYMMDD-NNNNNN), up to 7 digits.
+SAMPLE = {"order_no": "ORD-20261219-000123", "order_ref": "1234567", "amount": "1,250,000", "msisdn": "+9379***4567",
           "code": "123456", "support_phone": "021-12345678"}
 PRODUCT = {"fa": "بسته ۱۰ گیگ ماهانه", "prs": "بسته ۱۰ گیگ ماهوار", "ps": "د ۱۰ ګیګ میاشتنی پېکېج",
            "en": "10 GB monthly"}
+# English SMS (the only SMS language sent, decision of 2026-12) must stay one part
+# even with the longest product name the panel allows (32 ASCII characters).
+EN_PRODUCT_MAX = "x" * 32
 GSM7 = set("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZ"
            "ÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà")
 
@@ -55,6 +59,11 @@ def main() -> int:
             text = entry.get(lang, "").format_map({**SAMPLE, "product": PRODUCT[lang]})
             parts.append(f"{lang} {len(text)}ch/{sms_parts(text)}")
         print(f"  {key:20} " + "  ".join(parts))
+        if "en" in langs:
+            worst = entry["en"].format_map({**SAMPLE, "product": EN_PRODUCT_MAX})
+            if sms_parts(worst) != 1:
+                errors.append(f"sms.{key}: English SMS takes {sms_parts(worst)} parts ({len(worst)} chars) "
+                              "with the longest values; it must be one part")
     for e in errors:
         print("i18n:", e, file=sys.stderr)
     if errors:

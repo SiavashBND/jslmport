@@ -114,6 +114,7 @@ func run(args []string) error {
 		Templates:        tpls,
 		Log:              log,
 		SupportPhone:     cfg.SupportPhone,
+		SMSLanguages:     cfg.SMSLanguages,
 		UnderReviewDelay: cfg.UnderReviewDelay,
 		MaxAttempts:      cfg.MaxAttempts,
 		MaxAge:           cfg.MaxAge,

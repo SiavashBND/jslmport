@@ -205,6 +205,49 @@ func Language(lang string) string {
 	return "fa"
 }
 
+// SMSLanguage picks the SMS language: the user's if SMS in it is enabled,
+// else English if enabled, else the first enabled language. Since the
+// decision of 2026-12 only English SMS is enabled; the app stays in four
+// languages and the other SMS texts are kept so they can be switched on.
+func SMSLanguage(userLang string, enabled []string) string {
+	lang := Language(userLang)
+	for _, l := range enabled {
+		if l == lang {
+			return lang
+		}
+	}
+	for _, l := range enabled {
+		if l == "en" {
+			return "en"
+		}
+	}
+	if len(enabled) > 0 {
+		return enabled[0]
+	}
+	return "en"
+}
+
+// OrderRef is the short order reference shown in SMS: the order number's
+// sequence without leading zeros (ORD-20261219-000123 -> 123). The sequence
+// is global, so the reference is unique and support can find the order by
+// it. Anything that does not look like an order number is shown in full.
+func OrderRef(orderNo string) string {
+	parts := strings.Split(orderNo, "-")
+	if len(parts) != 3 || parts[0] != "ORD" || len(parts[1]) != 8 || parts[2] == "" {
+		return orderNo
+	}
+	for _, c := range parts[1] + parts[2] {
+		if c < '0' || c > '9' {
+			return orderNo
+		}
+	}
+	ref := strings.TrimLeft(parts[2], "0")
+	if ref == "" {
+		return orderNo
+	}
+	return ref
+}
+
 // ErrRender: the text cannot be built (a bug or bad data, not transient).
 var ErrRender = errors.New("cannot render message")
 
@@ -220,6 +263,7 @@ func Vars(n Notification, o Order, lang, supportPhone string) (map[string]string
 	}
 	return map[string]string{
 		"order_no":      o.OrderNo,
+		"order_ref":     OrderRef(o.OrderNo),
 		"amount":        toman,
 		"msisdn":        mask.Phone(o.RecipientMSISDN),
 		"product":       o.Product.For(lang),

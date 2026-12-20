@@ -1,5 +1,5 @@
 {
-  "_comment": "User-facing texts in four languages (fa, prs, ps, en). Pashto (ps): reviewed proposals of 2026-12 applied; open questions (word for top-up and for bundle) still pending (docs/i18n/pashto-review.md). Placeholders in {braces} must be identical in every language. Amounts are in toman; msisdn is shown masked.",
+  "_comment": "User-facing texts in four languages (fa, prs, ps, en). Pashto (ps): reviewed proposals of 2026-12 applied; open questions (word for top-up and for bundle) still pending (docs/i18n/pashto-review.md). Placeholders in {braces} must be identical in every language. Amounts are in toman; msisdn is shown masked. SMS: only the languages in SMS_LANGUAGES are sent (default en, decision of 2026-12); the other SMS texts are kept for later. English SMS must stay one GSM-7 part (checked by scripts/check_i18n.py). {order_ref} is the short order reference (the order number's sequence, e.g. 123 for ORD-20261219-000123).",
   "languages": [
     "fa",
     "prs",
@@ -12,49 +12,49 @@
       "fa": "کد ورود شما: {code}\nاین کد را در اختیار دیگران قرار ندهید.",
       "prs": "کد ورود شما: {code}\nاین کد را با دیگران شریک نسازید.",
       "ps": "ستاسو د ننوتلو کوډ: {code}\nدا کوډ له بل چا سره مه شریکوئ.",
-      "en": "Your login code: {code}\nDo not share this code with anyone."
+      "en": "Your login code: {code}. Do not share it."
     },
     "payment_succeeded": {
       "note": "After the bank confirms the payment.",
-      "fa": "پرداخت سفارش {order_no} به مبلغ {amount} تومان انجام شد. شارژ در حال ارسال به {msisdn} است.",
-      "prs": "پرداخت فرمایش {order_no} به مبلغ {amount} تومان انجام شد. کریدت در حال ارسال به {msisdn} است.",
-      "ps": "فرمایش {order_no}: {amount} تومان تادیه شول. کرېډیټ {msisdn} ته ځي.",
-      "en": "Payment of {amount} toman for order {order_no} received. The top-up to {msisdn} is on its way."
+      "fa": "پرداخت سفارش {order_ref} به مبلغ {amount} تومان انجام شد. شارژ در حال ارسال به {msisdn} است.",
+      "prs": "پرداخت فرمایش {order_ref} به مبلغ {amount} تومان انجام شد. کریدت در حال ارسال به {msisdn} است.",
+      "ps": "فرمایش {order_ref}: {amount} تومان تادیه شول. کرېډیټ {msisdn} ته ځي.",
+      "en": "Paid {amount} toman for order #{order_ref}. Top-up to {msisdn} is on its way."
     },
     "payment_failed": {
       "note": "The bank refused or the buyer cancelled.",
-      "fa": "پرداخت سفارش {order_no} انجام نشد. اگر مبلغی از حساب شما کم شده، بانک آن را برمی‌گرداند.",
-      "prs": "پرداخت فرمایش {order_no} انجام نشد. اگر پولی از حساب شما کم شده باشد، بانک آن را دوباره برمی‌گرداند.",
-      "ps": "فرمایش {order_no} تادیه نه شو. که پیسې مو کمې شوې، بانک یې بېرته درکوي.",
-      "en": "Payment for order {order_no} did not go through. If money was taken from your account, your bank will return it."
+      "fa": "پرداخت سفارش {order_ref} انجام نشد. اگر مبلغی از حساب شما کم شده، بانک آن را برمی‌گرداند.",
+      "prs": "پرداخت فرمایش {order_ref} انجام نشد. اگر پولی از حساب شما کم شده باشد، بانک آن را دوباره برمی‌گرداند.",
+      "ps": "فرمایش {order_ref} تادیه نه شو. که پیسې مو کمې شوې، بانک یې بېرته درکوي.",
+      "en": "Order #{order_ref}: payment failed. Any money taken will be returned by your bank."
     },
     "order_completed": {
       "note": "The supplier confirmed the top-up.",
-      "fa": "{product} برای {msisdn} با موفقیت انجام شد. سفارش {order_no}",
-      "prs": "{product} برای {msisdn} موفقانه ارسال شد. فرمایش {order_no}",
-      "ps": "فرمایش {order_no} بشپړ شو: {product} د {msisdn} لپاره.",
-      "en": "{product} was sent to {msisdn} successfully. Order {order_no}"
+      "fa": "{product} برای {msisdn} با موفقیت انجام شد. سفارش {order_ref}",
+      "prs": "{product} برای {msisdn} موفقانه ارسال شد. فرمایش {order_ref}",
+      "ps": "فرمایش {order_ref} بشپړ شو: {product} د {msisdn} لپاره.",
+      "en": "Order #{order_ref}: {product} sent to {msisdn}."
     },
     "order_under_review": {
       "note": "Supplier outcome unknown; the system is checking. No second top-up, no refund until the answer is final.",
-      "fa": "ارسال شارژ سفارش {order_no} در حال بررسی است. نتیجه را با پیامک اطلاع می‌دهیم.",
-      "prs": "ارسال کریدت فرمایش {order_no} در حال بررسی است. نتیجه را از طریق پیامک به شما اطلاع می‌دهیم.",
-      "ps": "فرمایش {order_no} تر څېړنې لاندې دی. پایله به تاسو ته ولېږو.",
-      "en": "The top-up for order {order_no} is being checked. We will text you the result."
+      "fa": "ارسال شارژ سفارش {order_ref} در حال بررسی است. نتیجه را با پیامک اطلاع می‌دهیم.",
+      "prs": "ارسال کریدت فرمایش {order_ref} در حال بررسی است. نتیجه را از طریق پیامک به شما اطلاع می‌دهیم.",
+      "ps": "فرمایش {order_ref} تر څېړنې لاندې دی. پایله به تاسو ته ولېږو.",
+      "en": "Order #{order_ref}: top-up is being checked. We will text you the result."
     },
     "refund_pending": {
       "note": "The top-up definitely failed; the money is being returned.",
-      "fa": "شارژ سفارش {order_no} انجام نشد. مبلغ {amount} تومان به حساب شما برگردانده می‌شود.",
-      "prs": "کریدت فرمایش {order_no} ارسال نشد. مبلغ {amount} تومان دوباره به حساب شما برگردانده می‌شود.",
-      "ps": "فرمایش {order_no} ناکام شو. {amount} تومان به ستاسو حساب ته ورګرځي.",
-      "en": "The top-up for order {order_no} failed. {amount} toman will be returned to your account."
+      "fa": "شارژ سفارش {order_ref} انجام نشد. مبلغ {amount} تومان به حساب شما برگردانده می‌شود.",
+      "prs": "کریدت فرمایش {order_ref} ارسال نشد. مبلغ {amount} تومان دوباره به حساب شما برگردانده می‌شود.",
+      "ps": "فرمایش {order_ref} ناکام شو. {amount} تومان به ستاسو حساب ته ورګرځي.",
+      "en": "Order #{order_ref}: top-up failed. {amount} toman will be refunded."
     },
     "refund_completed": {
       "note": "The bank confirmed the refund.",
-      "fa": "مبلغ {amount} تومان سفارش {order_no} به حساب شما برگشت داده شد.",
-      "prs": "مبلغ {amount} تومان فرمایش {order_no} به حساب شما برگشت داده شد.",
-      "ps": "ستاسو حساب ته {amount} تومان بېرته ورکړل شول. فرمایش {order_no}",
-      "en": "{amount} toman for order {order_no} has been returned to your account."
+      "fa": "مبلغ {amount} تومان سفارش {order_ref} به حساب شما برگشت داده شد.",
+      "prs": "مبلغ {amount} تومان فرمایش {order_ref} به حساب شما برگشت داده شد.",
+      "ps": "ستاسو حساب ته {amount} تومان بېرته ورکړل شول. فرمایش {order_ref}",
+      "en": "Order #{order_ref}: {amount} toman refunded."
     }
   },
   "order_status": {

@@ -89,7 +89,9 @@ type Service struct {
 	Log       *slog.Logger
 	Now       func() time.Time
 
-	SupportPhone     string
+	SupportPhone string
+	// SMSLanguages: languages SMS is sent in (default only en).
+	SMSLanguages     []string
 	UnderReviewDelay time.Duration // default 10 minutes
 	MaxAttempts      int           // default 8
 	MaxAge           time.Duration // older than this when due: skipped (default 24h)
@@ -246,7 +248,7 @@ func (s *Service) process(ctx context.Context, n *domain.Notification) {
 		s.skip(ctx, n, domain.SkipOptedOut)
 		return
 	}
-	lang := domain.Language(c.Language)
+	lang := domain.SMSLanguage(c.Language, s.SMSLanguages)
 	text, err := s.render(*n, o, lang)
 	if err != nil {
 		s.fail(ctx, n, err)

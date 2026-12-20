@@ -300,7 +300,8 @@ services:
       SERVICE_CLIENT_SECRET_FILE: /run/secrets/notification_service_client_secret
       # Mock SMS until a provider is contracted (M1.11); refused in prod.
       SMS_PROVIDER: mock
-      SUPPORT_PHONE: ${SUPPORT_PHONE:-}
+      SUPPORT_PHONE: ${SUPPORT_PHONE:-021-0000-0000}
+      SMS_LANGUAGES: ${SMS_LANGUAGES:-en}
       UNDER_REVIEW_SMS_DELAY: ${UNDER_REVIEW_SMS_DELAY:-10m}
     secrets: [notification_service_client_secret]
     ports: ["127.0.0.1:8107:8107"]

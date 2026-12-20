@@ -153,6 +153,8 @@ func setup(t *testing.T) *env {
 		Templates: tpls,
 		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:       func() time.Time { return e.now },
+		// As in production: SMS only in English (decision of 2026-12).
+		SMSLanguages: []string{"en"},
 		// Defaults otherwise: 10 minutes under review, 8 attempts, 24h max age.
 	}
 	e.key, _ = rsa.GenerateKey(rand.Reader, 2048)
@@ -275,16 +277,39 @@ func paySucceeded(b buyer, irr int64) map[string]any {
 
 // ---- tests ------------------------------------------------------------------
 
-// The whole happy path, once per language: the right text, in the right
-// language, to the buyer's number, with the masked recipient and the amount
-// in toman, exactly once.
-func TestHappyPathInFourLanguages(t *testing.T) {
+// Default: every buyer gets the SMS in English, whatever the app language,
+// in one part, with the short order reference.
+func TestEnglishOnlyByDefault(t *testing.T) {
 	e := setup(t)
+	for _, lang := range []string{"fa", "prs", "ps", "en", ""} {
+		b := e.buyer(lang, "Paid", 12_500_000)
+		e.mustDeliver(envelope(t, "payment-service", "PaymentSucceeded", paySucceeded(b, 12_500_000)))
+		if e.send() != 1 {
+			t.Fatalf("%q: payment SMS not sent", lang)
+		}
+		in := e.inbox(b)
+		want := "Paid 1,250,000 toman for order #123. Top-up to +93799***3456 is on its way."
+		if len(in) != 1 || in[0].Text != want {
+			t.Fatalf("%q: got %v\nwant %q", lang, in, want)
+		}
+		if r := e.row(b.order, "payment_succeeded"); r.status != "sent" || r.lang != "en" || r.parts != 1 {
+			t.Errorf("%q: row %+v", lang, r)
+		}
+	}
+}
+
+// The whole happy path, once per language, with all four SMS languages
+// switched on (the infrastructure is kept for later): the right text, in the
+// right language, to the buyer's number, with the masked recipient and the
+// amount in toman, exactly once.
+func TestMultilingualSMSCanBeSwitchedOn(t *testing.T) {
+	e := setup(t)
+	e.svc.SMSLanguages = []string{"fa", "prs", "ps", "en"}
 	want := map[string][]string{
-		"fa":  {"پرداخت سفارش ORD-20261219-000123 به مبلغ 1,250,000 تومان انجام شد", "شارژ 100 افغانی برای +93799***3456 با موفقیت انجام شد"},
-		"prs": {"پرداخت فرمایش ORD-20261219-000123 به مبلغ 1,250,000 تومان انجام شد", "کریدت 100 افغانی برای +93799***3456 موفقانه ارسال شد"},
-		"ps":  {"فرمایش ORD-20261219-000123: 1,250,000 تومان تادیه شول", "فرمایش ORD-20261219-000123 بشپړ شو: 100 افغانۍ کرېډیټ د +93799***3456 لپاره."},
-		"en":  {"Payment of 1,250,000 toman for order ORD-20261219-000123 received", "100 AFN airtime was sent to +93799***3456 successfully."},
+		"fa":  {"پرداخت سفارش 123 به مبلغ 1,250,000 تومان انجام شد", "شارژ 100 افغانی برای +93799***3456 با موفقیت انجام شد"},
+		"prs": {"پرداخت فرمایش 123 به مبلغ 1,250,000 تومان انجام شد", "کریدت 100 افغانی برای +93799***3456 موفقانه ارسال شد"},
+		"ps":  {"فرمایش 123: 1,250,000 تومان تادیه شول", "فرمایش 123 بشپړ شو: 100 افغانۍ کرېډیټ د +93799***3456 لپاره."},
+		"en":  {"Paid 1,250,000 toman for order #123.", "Order #123: 100 AFN airtime sent to +93799***3456."},
 	}
 	for lang, texts := range want {
 		b := e.buyer(lang, "Paid", 12_500_000)
@@ -338,7 +363,7 @@ func TestFailureAndRefundMessages(t *testing.T) {
 	e.mustDeliver(envelope(t, "payment-service", "PaymentFailed", map[string]any{"payment_id": uuid.NewString(), "order_id": b.order,
 		"user_id": b.user, "amount": money(12_500_000), "gateway": "mock", "reason": "cancelled_by_user"}))
 	e.send()
-	if in := e.inbox(b); len(in) != 1 || !strings.Contains(in[0].Text, "تادیه نه شو") {
+	if in := e.inbox(b); len(in) != 1 || in[0].Text != "Order #123: payment failed. Any money taken will be returned by your bank." {
 		t.Fatalf("payment failed: %v", in)
 	}
 
@@ -351,8 +376,8 @@ func TestFailureAndRefundMessages(t *testing.T) {
 		"payment_id": uuid.NewString(), "order_id": b.order, "user_id": b.user, "amount": money(12_500_000), "completed_at": "2026-12-19T10:00:00Z"}))
 	e.send()
 	in := e.inbox(b)
-	if len(in) != 2 || !strings.Contains(in[0].Text, "مبلغ 1,250,000 تومان به حساب شما برگردانده می\u200cشود") ||
-		!strings.Contains(in[1].Text, "مبلغ 1,250,000 تومان سفارش ORD-20261219-000123 به حساب شما برگشت داده شد") {
+	if len(in) != 2 || in[0].Text != "Order #123: top-up failed. 1,250,000 toman will be refunded." ||
+		in[1].Text != "Order #123: 1,250,000 toman refunded." {
 		t.Fatalf("refund texts: %v", in)
 	}
 }
@@ -396,7 +421,7 @@ func TestUnderReviewIsDelayed(t *testing.T) {
 	if e.send() != 2 {
 		t.Fatal("not considered after 10 minutes")
 	}
-	if in := e.inbox(still); len(in) != 1 || !strings.Contains(in[0].Text, "در حال بررسی است") {
+	if in := e.inbox(still); len(in) != 1 || in[0].Text != "Order #123: top-up is being checked. We will text you the result." {
 		t.Fatalf("still under review: %v", in)
 	}
 	if len(e.inbox(resolved)) != 0 || e.row(resolved.order, "order_under_review").skip != "superseded" {
@@ -640,7 +665,7 @@ func TestAdminAPI(t *testing.T) {
 	read := e.token("notifications:read")
 	code, body := e.get("/internal/v1/notifications?order_id="+b.order.String(), read)
 	items, _ := body["items"].([]any)
-	if code != 200 || len(items) != 1 || items[0].(map[string]any)["language"] != "ps" || items[0].(map[string]any)["status"] != "sent" {
+	if code != 200 || len(items) != 1 || items[0].(map[string]any)["language"] != "en" || items[0].(map[string]any)["status"] != "sent" {
 		t.Fatalf("list: %d %v", code, body)
 	}
 	if code, _ := e.get("/internal/v1/notifications?user_id="+b.user.String()+"&limit=1", read); code != 200 {

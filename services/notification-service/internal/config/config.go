@@ -3,6 +3,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -31,8 +32,12 @@ type Config struct {
 
 	// SMSProvider: "mock" until a real provider is contracted (M1.11).
 	SMSProvider string
-	// SupportPhone fills {support_phone} in texts that show it.
+	// SupportPhone fills {support_phone} in texts that show it. The default
+	// is a placeholder until the real number is set (only in settings).
 	SupportPhone string
+	// SMSLanguages: SMS is sent only in these languages (decision of 2026-12:
+	// English only). A buyer whose language is not listed gets English.
+	SMSLanguages []string
 	// UnderReviewDelay: the "being checked" SMS goes only if the top-up is
 	// still unresolved this long after the supplier's answer went missing.
 	UnderReviewDelay time.Duration
@@ -67,7 +72,8 @@ func Load() (Config, error) {
 		ClientSecretFile: env.String("SERVICE_CLIENT_SECRET_FILE", "/run/secrets/notification_service_client_secret"),
 
 		SMSProvider:      env.String("SMS_PROVIDER", "mock"),
-		SupportPhone:     env.String("SUPPORT_PHONE", ""),
+		SupportPhone:     env.String("SUPPORT_PHONE", DefaultSupportPhone),
+		SMSLanguages:     splitList(env.String("SMS_LANGUAGES", "en")),
 		UnderReviewDelay: env.Duration("UNDER_REVIEW_SMS_DELAY", 10*time.Minute),
 		SendInterval:     env.Duration("SEND_INTERVAL", time.Second),
 		MaxAttempts:      env.Int("SMS_MAX_ATTEMPTS", 8),
@@ -89,6 +95,17 @@ func Load() (Config, error) {
 		errs = append(errs, errors.New("SMS_PROVIDER: only \"mock\" exists until a real provider is contracted (M1.11)"))
 	case c.Environment == "prod":
 		errs = append(errs, errors.New("SMS_PROVIDER=mock is not allowed in prod"))
+	}
+	if len(c.SMSLanguages) == 0 {
+		errs = append(errs, errors.New("SMS_LANGUAGES must list at least one of fa, prs, ps, en"))
+	}
+	for _, l := range c.SMSLanguages {
+		if l != "fa" && l != "prs" && l != "ps" && l != "en" {
+			errs = append(errs, fmt.Errorf("SMS_LANGUAGES: unknown language %q (fa, prs, ps, en)", l))
+		}
+	}
+	if strings.TrimSpace(c.SupportPhone) == "" {
+		errs = append(errs, errors.New("SUPPORT_PHONE must not be empty"))
 	}
 	if c.UnderReviewDelay < 0 || c.UnderReviewDelay > 24*time.Hour {
 		errs = append(errs, errors.New("UNDER_REVIEW_SMS_DELAY must be 0..24h"))
@@ -112,4 +129,18 @@ func (c Config) ClientSecret() (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(b)), nil
+}
+
+// DefaultSupportPhone is a placeholder until the real support number is set
+// with SUPPORT_PHONE.
+const DefaultSupportPhone = "021-0000-0000"
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

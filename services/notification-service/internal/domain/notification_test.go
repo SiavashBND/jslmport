@@ -146,6 +146,41 @@ func TestProductNamesAndLanguage(t *testing.T) {
 	}
 }
 
+func TestSMSLanguage(t *testing.T) {
+	en := []string{"en"}
+	all := []string{"fa", "prs", "ps", "en"}
+	for _, tc := range []struct {
+		user    string
+		enabled []string
+		want    string
+	}{
+		{"fa", en, "en"}, {"ps", en, "en"}, {"", en, "en"}, {"en", en, "en"},
+		{"ps", all, "ps"}, {"prs", all, "prs"}, {"de", all, "fa"},
+		{"ps", []string{"fa", "en"}, "en"}, {"ps", []string{"fa"}, "fa"}, {"ps", nil, "en"},
+	} {
+		if got := SMSLanguage(tc.user, tc.enabled); got != tc.want {
+			t.Errorf("%q %v: %s, want %s", tc.user, tc.enabled, got, tc.want)
+		}
+	}
+}
+
+func TestOrderRef(t *testing.T) {
+	for in, want := range map[string]string{
+		"ORD-20261219-000123":  "123",
+		"ORD-20261219-1234567": "1234567",
+		"ORD-20261219-000000":  "ORD-20261219-000000",
+		"ORD-2026121-000123":   "ORD-2026121-000123",
+		"ORD-2026121x-000123":  "ORD-2026121x-000123",
+		"XYZ-20261219-000123":  "XYZ-20261219-000123",
+		"ORD-20261219-":        "ORD-20261219-",
+		"":                     "",
+	} {
+		if got := OrderRef(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestParts(t *testing.T) {
 	for _, tc := range []struct {
 		text string

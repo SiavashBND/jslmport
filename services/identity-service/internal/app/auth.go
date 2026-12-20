@@ -191,8 +191,10 @@ func (s *AuthService) RequestOTP(ctx context.Context, rawPhone, clientIP, device
 	return OTPSent{ExpiresIn: s.Cfg.OTPTTL, ResendAfter: resend}, nil
 }
 
+// otpMessage is the English login-code SMS (contracts/i18n sms.otp.en):
+// since the decision of 2026-12 SMS goes only in English, one GSM-7 part.
 func otpMessage(code string) string {
-	return "کد ورود شما: " + code + "\nاین کد را در اختیار دیگران قرار ندهید."
+	return "Your login code: " + code + ". Do not share it."
 }
 
 // VerifyInput is the OTP verification request.
