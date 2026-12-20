@@ -674,6 +674,10 @@ func TestRetryCreateAfterGatewayError(t *testing.T) {
 func TestRefunds(t *testing.T) {
 	e := setup(t)
 	refundTok := e.token("admin-service", auth.TypeService, "payments:refund")
+	if r := e.json("POST", "/internal/v1/payments/"+uuid.NewString()+"/refund", e.token("admin-service", auth.TypeService, "admin"),
+		map[string]any{"amount": map[string]any{"amount": 1000, "currency": "IRR"}, "reason": "one person"}, key("adm-1")); r.code != 403 {
+		t.Fatalf("the panel's admin scope refunded directly: %d", r.code)
+	}
 	_, id, redirect := e.newIntent()
 	refund := func(k string, amount int64, opts ...opt) resp {
 		return e.json("POST", "/internal/v1/payments/"+id+"/refund", refundTok,

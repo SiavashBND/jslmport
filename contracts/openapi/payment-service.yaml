@@ -186,7 +186,7 @@ paths:
         refunds twice. Only a verified payment can be refunded, up to what is left
         of it (partial refunds allowed). Emits RefundCompleted when the gateway
         confirms. When the gateway does not answer, the refund stays pending and
-        the call returns 503: retry with the same key. Scopes payments:refund or admin.
+        the call returns 503: retry with the same key. Scope payments:refund only: a person's refund goes through order-service's two-person approval, the admin panel (scope admin) cannot call this.
       tags: [payments-internal]
       security: [{ serviceAuth: [] }]
       parameters:

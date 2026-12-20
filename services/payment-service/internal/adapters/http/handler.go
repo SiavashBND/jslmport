@@ -50,7 +50,9 @@ func (h *Handler) Routes(r chi.Router) {
 		}})
 		r.With(auth.RequireScope(ScopeWrite), idem).Post("/intents", h.createIntent)
 		r.With(auth.RequireScope(ScopeRead, ScopeWrite, ScopeRefund, ScopeAdmin)).Get("/{id}", h.get)
-		r.With(auth.RequireScope(ScopeRefund, ScopeAdmin), idem).Post("/{id}/refund", h.refund)
+		// Not the admin panel's scope: a person's refund goes through
+		// order-service's two-person approval, never straight to the bank.
+		r.With(auth.RequireScope(ScopeRefund), idem).Post("/{id}/refund", h.refund)
 		read := auth.RequireScope(ScopeRead, ScopeAdmin)
 		r.With(read).Get("/", h.list)
 		r.With(read).Get("/reconciliation/runs", h.runs)
