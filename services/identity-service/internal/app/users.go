@@ -128,3 +128,73 @@ func validation(err error) error {
 	}
 	return apperr.Validation(err.Error(), nil)
 }
+
+// ---- admin panel (read only) ---------------------------------------------------
+
+// UserCursor is the position after the last user of a page.
+type UserCursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
+// AdminUser is what the admin panel may see of a user. The panel masks the
+// phone number for roles that do not need it.
+type AdminUser struct {
+	ID          uuid.UUID `json:"id"`
+	Phone       string    `json:"phone"`
+	Status      string    `json:"status"`
+	CountryCode string    `json:"country_code"`
+	Language    string    `json:"language"`
+	SMSEnabled  bool      `json:"sms_enabled"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (s *UserService) adminUser(ctx context.Context, u domain.User) (AdminUser, error) {
+	p, err := s.Repo.GetProfile(ctx, u.ID)
+	if err != nil {
+		return AdminUser{}, err
+	}
+	if p == nil {
+		d := domain.DefaultProfile(u.ID, u.CountryCode)
+		p = &d
+	}
+	return AdminUser{ID: u.ID, Phone: u.Phone, Status: u.Status, CountryCode: u.CountryCode, Language: p.Language,
+		SMSEnabled: p.NotificationPrefs.SMS, CreatedAt: u.CreatedAt.UTC()}, nil
+}
+
+// AdminGet returns one user for the panel.
+func (s *UserService) AdminGet(ctx context.Context, id uuid.UUID) (AdminUser, error) {
+	u, err := s.Me(ctx, id)
+	if err != nil {
+		return AdminUser{}, err
+	}
+	return s.adminUser(ctx, u)
+}
+
+// AdminList pages users newest first, or finds one by phone number.
+func (s *UserService) AdminList(ctx context.Context, phone string, after *UserCursor, limit int) ([]AdminUser, error) {
+	var users []domain.User
+	if phone != "" {
+		u, err := s.Repo.UserByPhone(ctx, phone)
+		if err != nil {
+			return nil, err
+		}
+		if u != nil {
+			users = append(users, *u)
+		}
+	} else {
+		var err error
+		if users, err = s.Repo.ListUsers(ctx, after, limit); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]AdminUser, 0, len(users))
+	for _, u := range users {
+		a, err := s.adminUser(ctx, u)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}

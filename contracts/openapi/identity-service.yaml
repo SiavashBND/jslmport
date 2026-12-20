@@ -270,6 +270,53 @@ paths:
                   scope: { type: array, items: { type: string } }
         '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
         '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+  /internal/v1/users:
+    get:
+      operationId: adminListUsers
+      summary: Users, newest first, or one by phone (admin panel, read only)
+      description: |
+        Scope admin. The panel masks the phone for roles that do not need it
+        (support, viewer). Phone is normalized like at login (09…, 0098…, +98…).
+      tags: [users]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: phone, in: query, schema: { type: string, maxLength: 32 } }
+        - { name: cursor, in: query, description: next_cursor of the previous page., schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200':
+          description: A page of users.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AdminUser' } }
+                  next_cursor: { type: [string, 'null'] }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/users/{id}:
+    get:
+      operationId: adminGetUser
+      summary: One user (admin panel, read only)
+      description: Scope admin.
+      tags: [users]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: './components/common.yaml#/components/schemas/UUID' } }
+      responses:
+        '200':
+          description: The user.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/AdminUser' } } }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
   /internal/v1/users/{id}/contact:
     get:
       operationId: getUserContact
@@ -368,6 +415,18 @@ components:
     bearerAuth: { $ref: './components/common.yaml#/components/securitySchemes/bearerAuth' }
     serviceAuth: { $ref: './components/common.yaml#/components/securitySchemes/serviceAuth' }
   schemas:
+    AdminUser:
+      type: object
+      required: [id, phone, status, country_code, language, sms_enabled, created_at]
+      additionalProperties: false
+      properties:
+        id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        phone: { $ref: './components/common.yaml#/components/schemas/MSISDN' }
+        status: { type: string }
+        country_code: { type: string }
+        language: { type: string, enum: [fa, prs, ps, en] }
+        sms_enabled: { type: boolean }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
     DeviceInput:
       type: object
       required: [device_id, platform]

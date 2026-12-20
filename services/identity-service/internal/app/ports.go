@@ -64,6 +64,7 @@ type Repository interface {
 type TxRepo interface {
 	UserByPhone(ctx context.Context, phone string) (*domain.User, error)
 	UserByID(ctx context.Context, id uuid.UUID) (*domain.User, error)
+	ListUsers(ctx context.Context, after *UserCursor, limit int) ([]domain.User, error)
 	CreateUser(ctx context.Context, u domain.User) error
 	AssignRole(ctx context.Context, userID uuid.UUID, role string) error
 	RolesAndPermissions(ctx context.Context, userID uuid.UUID) (roles, permissions []string, err error)

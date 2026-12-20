@@ -4,6 +4,8 @@ package http
 import (
 	"context"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -17,6 +19,9 @@ import (
 	"github.com/siavashbnd/jslmport/shared/go/auth"
 	"github.com/siavashbnd/jslmport/shared/go/httpx"
 )
+
+// ScopeAdmin is the admin panel's scope: read-only user views.
+const ScopeAdmin = "admin"
 
 // ScopeContact lets a service read a user's phone number (notification-service).
 const ScopeContact = "users:contact"
@@ -61,10 +66,13 @@ func (h *Handler) Routes(r chi.Router) {
 	if h.ServiceClients != nil {
 		r.Post("/internal/v1/auth/token", h.serviceToken)
 	}
-	// A user's phone number and language, for notification-service only.
 	r.Route("/internal/v1/users", func(r chi.Router) {
-		r.Use(auth.Middleware(h.Verifier, nil, auth.TypeService), auth.RequireScope(ScopeContact))
-		r.Get("/{id}/contact", h.contact)
+		r.Use(auth.Middleware(h.Verifier, nil, auth.TypeService))
+		// A user's phone number and language, for notification-service only.
+		r.With(auth.RequireScope(ScopeContact)).Get("/{id}/contact", h.contact)
+		// Read-only view for the admin panel (it masks phones per role).
+		r.With(auth.RequireScope(ScopeAdmin)).Get("/", h.adminListUsers)
+		r.With(auth.RequireScope(ScopeAdmin)).Get("/{id}", h.adminGetUser)
 	})
 	if h.DevSMS != nil {
 		r.Get("/internal/v1/dev/sms/last", h.devLastSMS)
@@ -355,6 +363,69 @@ func (h *Handler) contact(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, c)
+}
+
+func (h *Handler) adminGetUser(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		apperr.Write(w, r, apperr.NotFound("user not found"))
+		return
+	}
+	u, err := h.Users.AdminGet(r.Context(), id)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, u)
+}
+
+// adminListUsers pages users newest first (cursor: created_at|id), or finds
+// one by phone (any accepted format, normalized like at login).
+func (h *Handler) adminListUsers(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := 50
+	if s := q.Get("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > 100 {
+			apperr.Write(w, r, apperr.Validation("invalid query", map[string]any{"limit": "1..100"}))
+			return
+		}
+		limit = n
+	}
+	var phone string
+	if s := q.Get("phone"); s != "" {
+		p, err := domain.NormalizePhone(s, []string{"IR", "AF"})
+		if err != nil {
+			apperr.Write(w, r, apperr.Validation("invalid query", map[string]any{"phone": "a phone number"}))
+			return
+		}
+		phone = p.E164
+	}
+	var after *app.UserCursor
+	if s := q.Get("cursor"); s != "" {
+		at, id, ok := strings.Cut(s, "|")
+		t, err1 := time.Parse(time.RFC3339Nano, at)
+		u, err2 := uuid.Parse(id)
+		if !ok || err1 != nil || err2 != nil {
+			apperr.Write(w, r, apperr.Validation("invalid query", map[string]any{"cursor": "as returned in next_cursor"}))
+			return
+		}
+		after = &app.UserCursor{CreatedAt: t, ID: u}
+	}
+	items, err := h.Users.AdminList(r.Context(), phone, after, limit)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	var next *string
+	if phone == "" && len(items) == limit {
+		last := items[len(items)-1]
+		c := last.CreatedAt.Format(time.RFC3339Nano) + "|" + last.ID.String()
+		next = &c
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
 }
 
 // writeErr adds Retry-After for rate-limit errors.

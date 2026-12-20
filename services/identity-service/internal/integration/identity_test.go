@@ -11,10 +11,12 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +46,7 @@ import (
 )
 
 type env struct {
+	ip       string // X-Real-IP; default 203.0.113.7
 	t        *testing.T
 	srv      *httptest.Server
 	pool     *pgxpool.Pool
@@ -95,7 +98,8 @@ func setup(t *testing.T) *env {
 	}
 	reg, err := svcclients.Parse([]byte(`{"clients":[{"id":"order-service","secret_sha256":"` +
 		svcclients.HashSecret(testClientSecret) + `","scopes":["pricing:consume","pricing:read"]},` +
-		`{"id":"notification-service","secret_sha256":"` + svcclients.HashSecret(testClientSecret) + `","scopes":["users:contact"]}]}`))
+		`{"id":"notification-service","secret_sha256":"` + svcclients.HashSecret(testClientSecret) + `","scopes":["users:contact"]},` +
+		`{"id":"admin-service","secret_sha256":"` + svcclients.HashSecret(testClientSecret) + `","scopes":["admin"]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +149,11 @@ func (e *env) call(method, path, bearer string, body any) resp {
 	}
 	req, _ := http.NewRequest(method, e.srv.URL+path, rdr)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Real-IP", "203.0.113.7")
+	ip := "203.0.113.7"
+	if e.ip != "" {
+		ip = e.ip
+	}
+	req.Header.Set("X-Real-IP", ip)
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
@@ -354,6 +362,57 @@ func TestUserContactForNotificationsOnly(t *testing.T) {
 	// order-service cannot even ask identity for the scope.
 	if r := e.call("POST", "/internal/v1/auth/token", "", map[string]any{"client_id": "order-service", "client_secret": testClientSecret, "scope": []string{"users:contact"}}); r.code != 401 {
 		t.Errorf("order-service obtained users:contact: %d", r.code)
+	}
+}
+
+// The admin panel may list and look up users (read only); nobody else may.
+func TestAdminUserViews(t *testing.T) {
+	e := setup(t)
+	var ids []string
+	for i, phone := range []string{"+989121110001", "+989121110002", "+93791110003"} {
+		e.ip = fmt.Sprintf("198.51.100.%d", i+1)
+		e.call("POST", "/api/v1/auth/otp/request", "", map[string]any{"phone": phone})
+		r := e.call("POST", "/api/v1/auth/otp/verify", "", map[string]any{"phone": phone, "code": e.lastCode(phone), "device": device})
+		ids = append(ids, r.body["user"].(map[string]any)["id"].(string))
+	}
+	e.ip = ""
+	tok := e.call("POST", "/internal/v1/auth/token", "", map[string]any{"client_id": "admin-service", "client_secret": testClientSecret, "scope": []string{"admin"}})
+	if tok.code != 200 {
+		t.Fatalf("admin token: %d", tok.code)
+	}
+	admin := tok.body["access_token"].(string)
+	r := e.call("GET", "/internal/v1/users?limit=2", admin, nil)
+	items := r.body["items"].([]any)
+	if r.code != 200 || len(items) != 2 || items[0].(map[string]any)["id"] != ids[2] || r.body["next_cursor"] == nil ||
+		r.hdr.Get("Cache-Control") != "no-store" {
+		t.Fatalf("page 1: %d %v", r.code, r.body)
+	}
+	r = e.call("GET", "/internal/v1/users?limit=2&cursor="+url.QueryEscape(r.body["next_cursor"].(string)), admin, nil)
+	if items := r.body["items"].([]any); r.code != 200 || len(items) != 1 || items[0].(map[string]any)["id"] != ids[0] || r.body["next_cursor"] != nil {
+		t.Fatalf("page 2: %d %v", r.code, r.body)
+	}
+	r = e.call("GET", "/internal/v1/users?phone="+url.QueryEscape("0912 111 0002"), admin, nil)
+	if items := r.body["items"].([]any); r.code != 200 || len(items) != 1 || items[0].(map[string]any)["id"] != ids[1] {
+		t.Fatalf("by phone: %d %v", r.code, r.body)
+	}
+	if r := e.call("GET", "/internal/v1/users/"+ids[2], admin, nil); r.code != 200 || r.body["phone"] != "+93791110003" || r.body["language"] == nil {
+		t.Fatalf("get: %d %v", r.code, r.body)
+	}
+	for _, q := range []string{"limit=0", "cursor=x", "phone=123"} {
+		if r := e.call("GET", "/internal/v1/users?"+q, admin, nil); r.code != 400 {
+			t.Errorf("%s: %d", q, r.code)
+		}
+	}
+	// notification-service may read one contact, not list users.
+	notif := e.call("POST", "/internal/v1/auth/token", "", map[string]any{"client_id": "notification-service", "client_secret": testClientSecret, "scope": []string{"users:contact"}}).body["access_token"].(string)
+	if r := e.call("GET", "/internal/v1/users", notif, nil); r.code != 403 {
+		t.Errorf("notification-service listed users: %d", r.code)
+	}
+	if r := e.call("GET", "/internal/v1/users/"+ids[0]+"/contact", admin, nil); r.code != 403 {
+		t.Errorf("the panel read the contact endpoint: %d", r.code)
+	}
+	if r := e.call("GET", "/internal/v1/users", "", nil); r.code != 401 {
+		t.Errorf("no token: %d", r.code)
 	}
 }
 

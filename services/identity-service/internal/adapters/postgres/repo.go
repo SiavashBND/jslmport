@@ -54,6 +54,25 @@ func (q *queries) UserByID(ctx context.Context, id uuid.UUID) (*domain.User, err
 	return q.user(ctx, "id = $1", id)
 }
 
+// ListUsers pages users newest first (admin panel, read only).
+func (q *queries) ListUsers(ctx context.Context, after *app.UserCursor, limit int) ([]domain.User, error) {
+	var curAt *time.Time
+	var curID *uuid.UUID
+	if after != nil {
+		curAt, curID = &after.CreatedAt, &after.ID
+	}
+	rows, err := q.db.Query(ctx, `SELECT id, phone_e164, status, country_code, created_at FROM users
+		WHERE $1::timestamptz IS NULL OR (created_at, id) < ($1, $2) ORDER BY created_at DESC, id DESC LIMIT $3`, curAt, curID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.User, error) {
+		var u domain.User
+		err := row.Scan(&u.ID, &u.Phone, &u.Status, &u.CountryCode, &u.CreatedAt)
+		return u, err
+	})
+}
+
 func (q *queries) CreateUser(ctx context.Context, u domain.User) error {
 	_, err := q.db.Exec(ctx, `INSERT INTO users (id, phone_e164, status, country_code, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$5)`,
 		u.ID, u.Phone, u.Status, u.CountryCode, u.CreatedAt)

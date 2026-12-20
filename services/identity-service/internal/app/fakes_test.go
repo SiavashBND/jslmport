@@ -224,6 +224,10 @@ type txView struct {
 	now func() time.Time
 }
 
+func (*fakeRepo) ListUsers(context.Context, *UserCursor, int) ([]domain.User, error) { return nil, nil }
+
+func (*txView) ListUsers(context.Context, *UserCursor, int) ([]domain.User, error) { return nil, nil }
+
 func (r *fakeRepo) Tx(ctx context.Context, fn func(TxRepo) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
