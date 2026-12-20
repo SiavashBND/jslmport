@@ -197,6 +197,9 @@ services:
       PAY_CURRENCIES: IRR
       ROUND_IRR_TO: "1000"
       QUOTE_TTL: 10m
+      FX_AFN_SOURCE: ${FX_AFN_SOURCE:-dab}
+      FX_REFERENCE_SOURCE: ${FX_REFERENCE_SOURCE:-bonbast}
+      FX_REFERENCE_ALERT_BPS: ${FX_REFERENCE_ALERT_BPS:-200}
       JWKS_URL: http://identity-service:8101/.well-known/jwks.json
     ports: ["127.0.0.1:8103:8103"]
     depends_on:

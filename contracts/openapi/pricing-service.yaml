@@ -116,8 +116,12 @@ paths:
   /internal/v1/pricing/rates:
     post:
       operationId: createRate
-      summary: Record an FX rate (admin)
-      description: Source and validity window are mandatory; rates are append-only (a new rate supersedes older ones by recorded_at).
+      summary: Record an FX rate (automated feeds and seeding)
+      description: |
+        Source and validity window are mandatory; rates are append-only (a new
+        rate supersedes older ones by recorded_at; the database refuses updates
+        and deletes). Scope pricing:write only: people (the admin panel, scope
+        admin) change rates through two-person change requests.
       tags: [pricing-internal]
       security: [{ serviceAuth: [] }]
       requestBody:
@@ -151,7 +155,7 @@ paths:
         '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
     post:
       operationId: createRule
-      summary: Create a pricing rule (admin)
+      summary: Create a pricing rule (seeding only, scope pricing:write; people use change requests)
       description: >-
         One rule applies per quote: the most specific matching scope wins
         (product > operator > country > global), then the lowest priority value, then the newest.
@@ -167,6 +171,130 @@ paths:
         '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
         '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
         '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/pricing/changes:
+    post:
+      operationId: requestChange
+      summary: Request a manual rate or margin change (admin, first of two)
+      description: |
+        Nothing is applied until a second, different admin approves
+        (security directive 8). A rate change gives the two legs of the
+        AFN→IRR rate: AFN per USD from Da Afghanistan Bank (FX_AFN_SOURCE) and
+        IRR per USD, plus IRR per USD from the reference source
+        (FX_REFERENCE_SOURCE, Bonbast). The difference between the two IRR
+        readings is computed; above FX_REFERENCE_ALERT_BPS (default 200 = 2%)
+        the request is flagged and an alert fires. Readings older than
+        FX_INPUT_MAX_AGE are refused. One rate change may wait at a time.
+      tags: [pricing-internal]
+      security: [{ serviceAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, admin_id, reason]
+              additionalProperties: false
+              properties:
+                kind: { type: string, enum: [fx_rate, pricing_rule] }
+                admin_id: { type: string, maxLength: 100, description: The person requesting (not "system"). }
+                reason: { type: string, minLength: 3, maxLength: 500 }
+                fx_rate: { $ref: '#/components/schemas/FxChange' }
+                rule: { $ref: '#/components/schemas/PricingRuleInput' }
+      responses:
+        '202':
+          description: Recorded, waiting for a second admin.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ChangeRequest' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+    get:
+      operationId: listChanges
+      summary: Manual change requests, newest first (admin)
+      description: Pending and decided requests; the admin panel shows them to finance approvers.
+      tags: [pricing-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected] } }
+        - { name: kind, in: query, schema: { type: string, enum: [fx_rate, pricing_rule] } }
+        - { name: cursor, in: query, schema: { $ref: './components/common.yaml#/components/schemas/UUID' } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200':
+          description: A page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ChangeRequest' } }
+                  next_cursor: { type: [string, 'null'] }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+  /internal/v1/pricing/changes/{id}:
+    get:
+      operationId: getChange
+      summary: One change request (admin)
+      description: The inputs, the computed result (rate and difference from the reference) and the decision.
+      tags: [pricing-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: './components/common.yaml#/components/schemas/UUID' } }
+      responses:
+        '200':
+          description: The request.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ChangeRequest' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+  /internal/v1/pricing/changes/{id}/approve:
+    post:
+      operationId: approveChange
+      summary: Approve and apply (admin, second of two)
+      description: |
+        The approver must differ from the requester (403 SAME_ADMIN_NOT_ALLOWED;
+        the database checks it too). A rate change is checked again: stale
+        readings or an expired window give 422 CHANGE_INPUTS_STALE. The rate or
+        rule is inserted in the same transaction as the decision.
+      tags: [pricing-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: './components/common.yaml#/components/schemas/UUID' } }
+      requestBody: { $ref: '#/components/requestBodies/Decision' }
+      responses:
+        '200':
+          description: Decided.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ChangeRequest' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
+        '422':
+          description: CHANGE_INPUTS_STALE.
+          content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+  /internal/v1/pricing/changes/{id}/reject:
+    post:
+      operationId: rejectChange
+      summary: Reject (admin)
+      description: Same two-person rule; nothing is applied.
+      tags: [pricing-internal]
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: './components/common.yaml#/components/schemas/UUID' } }
+      requestBody: { $ref: '#/components/requestBodies/Decision' }
+      responses:
+        '200':
+          description: Decided.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ChangeRequest' } } }
+        '400': { $ref: './components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components/common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components/common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
   /healthz:
     get:
       operationId: healthz
@@ -207,7 +335,57 @@ components:
       in: path
       required: true
       schema: { $ref: './components/common.yaml#/components/schemas/UUID' }
+  requestBodies:
+    Decision:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [admin_id, reason]
+            additionalProperties: false
+            properties:
+              admin_id: { type: string, maxLength: 100 }
+              reason: { type: string, maxLength: 500 }
   schemas:
+    FxReading:
+      type: object
+      required: [rate, source, observed_at]
+      additionalProperties: false
+      properties:
+        rate: { $ref: '#/components/schemas/DecimalRate' }
+        source: { type: string, minLength: 1, maxLength: 100 }
+        observed_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+    FxChange:
+      type: object
+      description: The legs of a manual AFN→IRR rate (rate = irr_per_usd / afn_per_usd).
+      required: [afn_per_usd, irr_per_usd, irr_per_usd_reference, valid_from, valid_until]
+      additionalProperties: false
+      properties:
+        afn_per_usd: { $ref: '#/components/schemas/FxReading' }
+        irr_per_usd: { $ref: '#/components/schemas/FxReading' }
+        irr_per_usd_reference: { $ref: '#/components/schemas/FxReading' }
+        valid_from: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+        valid_until: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
+    ChangeRequest:
+      type: object
+      required: [id, kind, payload, result, flagged, requested_by, reason, status, decided_by, decision_note, decided_at, applied_id, created_at]
+      properties:
+        id: { $ref: './components/common.yaml#/components/schemas/UUID' }
+        kind: { type: string, enum: [fx_rate, pricing_rule] }
+        payload: { type: object, description: The inputs as requested (FxChange or PricingRuleFields). }
+        result:
+          type: object
+          description: For fx_rate - rate (IRR per AFN), deviation_bps, flagged, alert_bps. For pricing_rule - scope and margin_bps.
+        flagged: { type: boolean, description: The toman rate differs from the reference above the alert threshold. }
+        requested_by: { type: string }
+        reason: { type: string }
+        status: { type: string, enum: [pending, approved, rejected] }
+        decided_by: { type: [string, 'null'] }
+        decision_note: { type: [string, 'null'] }
+        decided_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
+        applied_id: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/UUID' }, { type: 'null' }], description: Id of the rate or rule created on approval. }
+        created_at: { $ref: './components/common.yaml#/components/schemas/Timestamp' }
     DecimalRate:
       type: string
       description: Decimal rate as a string (numeric(20,8)) — never a float.

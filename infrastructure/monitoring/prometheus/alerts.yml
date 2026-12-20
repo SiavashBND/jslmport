@@ -166,6 +166,18 @@ groups:
         annotations:
           summary: "Nightly three-way reconciliation has not finished for more than 26 hours"
 
+  - name: pricing
+    rules:
+      - alert: FxRateDiffersFromReference
+        expr: sum(increase(pricing_change_requests_total{kind="fx_rate",result="flagged"}[30m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "A manual toman rate differs from the reference source (Bonbast) above the alert threshold: check both before approving"
+      - alert: PricingChangeApplied
+        expr: sum by (kind) (increase(pricing_change_requests_total{result="approved"}[15m])) > 0
+        labels: { severity: info }
+        annotations:
+          summary: "A manual {{ $labels.kind }} change was approved by a second admin and is now live"
   - name: notifications
     rules:
       - alert: NotificationRefusedMismatch

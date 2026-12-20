@@ -37,9 +37,17 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Use(auth.Middleware(h.Verifier, nil, auth.TypeService))
 		r.With(auth.RequireScope(ScopeRead, ScopeConsume, ScopeAdmin)).Get("/quotes/{id}", h.getQuote)
 		r.With(auth.RequireScope(ScopeConsume, ScopeAdmin)).Post("/quotes/{id}/consume", h.consume)
-		r.With(auth.RequireScope(ScopeWrite, ScopeAdmin)).Post("/rates", h.createRate)
+		// Direct writes are for automated feeds and seeding only (pricing:write).
+		// People change rates and rules through two-person change requests:
+		// the admin panel's scope cannot write directly.
+		r.With(auth.RequireScope(ScopeWrite)).Post("/rates", h.createRate)
 		r.With(auth.RequireScope(ScopeRead, ScopeWrite, ScopeAdmin)).Get("/rules", h.listRules)
-		r.With(auth.RequireScope(ScopeWrite, ScopeAdmin)).Post("/rules", h.createRule)
+		r.With(auth.RequireScope(ScopeWrite)).Post("/rules", h.createRule)
+		r.With(auth.RequireScope(ScopeAdmin)).Post("/changes", h.requestChange)
+		r.With(auth.RequireScope(ScopeAdmin)).Get("/changes", h.listChanges)
+		r.With(auth.RequireScope(ScopeAdmin)).Get("/changes/{id}", h.getChange)
+		r.With(auth.RequireScope(ScopeAdmin)).Post("/changes/{id}/approve", h.approveChange)
+		r.With(auth.RequireScope(ScopeAdmin)).Post("/changes/{id}/reject", h.rejectChange)
 	})
 }
 

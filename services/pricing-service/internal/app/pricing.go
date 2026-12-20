@@ -56,6 +56,8 @@ type Repository interface {
 	// UpdateQuote locks the quote, applies fn and stores the result in one
 	// transaction. Returns nil, nil when absent.
 	UpdateQuote(ctx context.Context, id uuid.UUID, fn func(q *domain.Quote) error) (*domain.Quote, error)
+
+	ChangeRepository
 }
 
 type Config struct {
@@ -64,6 +66,8 @@ type Config struct {
 	// in minor units (IRR: 1000 rials). Missing means 1.
 	RoundUpTo map[string]int64
 	QuoteTTL  time.Duration
+	// FX: sources and thresholds for manual rate changes (decision 2026-12).
+	FX domain.FxPolicy
 }
 
 var (

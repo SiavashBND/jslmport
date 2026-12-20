@@ -21,6 +21,7 @@ import (
 	"github.com/siavashbnd/jslmport/services/pricing-service/internal/adapters/postgres"
 	"github.com/siavashbnd/jslmport/services/pricing-service/internal/app"
 	"github.com/siavashbnd/jslmport/services/pricing-service/internal/config"
+	"github.com/siavashbnd/jslmport/services/pricing-service/internal/domain"
 	"github.com/siavashbnd/jslmport/services/pricing-service/migrations"
 	"github.com/siavashbnd/jslmport/shared/go/auth"
 	"github.com/siavashbnd/jslmport/shared/go/env"
@@ -88,6 +89,8 @@ func run(args []string) error {
 			PayCurrencies: cfg.PayCurrencies,
 			RoundUpTo:     map[string]int64{"IRR": cfg.RoundIRRTo},
 			QuoteTTL:      cfg.QuoteTTL,
+			FX: domain.FxPolicy{AFNSource: cfg.FxAFNSource, ReferenceSource: cfg.FxReferenceSource,
+				AlertBPS: cfg.FxAlertBPS, MaxInputAge: cfg.FxMaxInputAge, MaxValidity: cfg.FxMaxValidity},
 		},
 		Repo:    postgres.New(pool),
 		Catalog: &catalogclient.Client{BaseURL: cfg.CatalogURL, HTTP: httpclient.New(httpclient.Options{Timeout: 3 * time.Second})},

@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -28,6 +29,7 @@ import (
 	httpadapter "github.com/siavashbnd/jslmport/services/pricing-service/internal/adapters/http"
 	"github.com/siavashbnd/jslmport/services/pricing-service/internal/adapters/postgres"
 	"github.com/siavashbnd/jslmport/services/pricing-service/internal/app"
+	"github.com/siavashbnd/jslmport/services/pricing-service/internal/domain"
 	"github.com/siavashbnd/jslmport/services/pricing-service/migrations"
 	"github.com/siavashbnd/jslmport/shared/go/auth"
 	"github.com/siavashbnd/jslmport/shared/go/contracttest"
@@ -93,7 +95,9 @@ func setup(t *testing.T) *env {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := &httpadapter.Handler{
 		Svc: &app.Service{
-			Cfg:  app.Config{PayCurrencies: []string{"IRR"}, RoundUpTo: map[string]int64{"IRR": 1000}, QuoteTTL: 10 * time.Minute},
+			Cfg: app.Config{PayCurrencies: []string{"IRR"}, RoundUpTo: map[string]int64{"IRR": 1000}, QuoteTTL: 10 * time.Minute,
+				FX: domain.FxPolicy{AFNSource: "dab", ReferenceSource: "bonbast", AlertBPS: 200,
+					MaxInputAge: 24 * time.Hour, MaxValidity: 7 * 24 * time.Hour}},
 			Repo: postgres.New(pool),
 			Catalog: &catalogclient.Client{BaseURL: cat.URL, HTTP: httpclient.New(httpclient.Options{
 				Timeout: time.Second, Retry: retry.Policy{MaxRetries: 0, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond},
@@ -297,7 +301,7 @@ func TestQuoteFlow(t *testing.T) {
 
 func TestConcurrentConsumeIsSingleUse(t *testing.T) {
 	e := setup(t)
-	e.seedPricing(e.token("svc:admin", auth.TypeService, "admin"))
+	e.seedPricing(e.token("svc:admin", auth.TypeService, "pricing:write"))
 	user := uuid.New()
 	r := e.call("POST", "/api/v1/pricing/quote", e.token(user.String(), auth.TypeAccess), map[string]any{"product_id": roshan100, "pay_currency": "IRR"})
 	path := "/internal/v1/pricing/quotes/" + r.body["id"].(string) + "/consume"
@@ -322,5 +326,166 @@ func TestConcurrentConsumeIsSingleUse(t *testing.T) {
 	wg.Wait()
 	if ok.Load() != 1 || conflict.Load() != 9 {
 		t.Fatalf("ok=%d conflict=%d", ok.Load(), conflict.Load())
+	}
+}
+
+func fxInputs(now time.Time, irr, ref string) map[string]any {
+	at := now.Add(-time.Hour).UTC().Format(time.RFC3339)
+	return map[string]any{
+		"afn_per_usd":           map[string]any{"rate": "70", "source": "dab", "observed_at": at},
+		"irr_per_usd":           map[string]any{"rate": irr, "source": "exchange-office", "observed_at": at},
+		"irr_per_usd_reference": map[string]any{"rate": ref, "source": "Bonbast", "observed_at": at},
+		"valid_from":            now.UTC().Format(time.RFC3339),
+		"valid_until":           now.Add(48 * time.Hour).UTC().Format(time.RFC3339),
+	}
+}
+
+// Manual rates and margins take two different people (directive 8). The
+// AFN rate comes from Da Afghanistan Bank, the toman rate is compared with
+// Bonbast and a difference above 2% is flagged. The panel's scope cannot
+// write rates or rules directly.
+func TestManualChangesTakeTwoPeople(t *testing.T) {
+	e := setup(t)
+	panel := e.token("svc:admin-service", auth.TypeService, "admin")
+	now := time.Now()
+	// Direct writes are closed to the panel.
+	if r := e.call("POST", "/internal/v1/pricing/rates", panel, map[string]any{}); r.code != 403 {
+		t.Fatalf("panel wrote a rate directly: %d", r.code)
+	}
+	if r := e.call("POST", "/internal/v1/pricing/rules", panel, map[string]any{}); r.code != 403 {
+		t.Fatalf("panel wrote a rule directly: %d", r.code)
+	}
+	if r := e.call("POST", "/internal/v1/pricing/changes", e.token("svc:x", auth.TypeService, "pricing:write"), map[string]any{}); r.code != 403 {
+		t.Fatalf("change without admin scope: %d", r.code)
+	}
+	req := func(body map[string]any) resp {
+		return e.call("POST", "/internal/v1/pricing/changes", panel, body)
+	}
+	// Bad inputs: wrong AFN source, wrong reference, stale reading, system as admin.
+	for name, mut := range map[string]func(fx map[string]any){
+		"afn source":  func(fx map[string]any) { fx["afn_per_usd"].(map[string]any)["source"] = "bonbast" },
+		"ref source":  func(fx map[string]any) { fx["irr_per_usd_reference"].(map[string]any)["source"] = "xe" },
+		"same source": func(fx map[string]any) { fx["irr_per_usd"].(map[string]any)["source"] = "bonbast" },
+		"stale": func(fx map[string]any) {
+			fx["irr_per_usd"].(map[string]any)["observed_at"] = now.Add(-25 * time.Hour).Format(time.RFC3339)
+		},
+		"zero rate":    func(fx map[string]any) { fx["afn_per_usd"].(map[string]any)["rate"] = "0" },
+		"long window":  func(fx map[string]any) { fx["valid_until"] = now.Add(30 * 24 * time.Hour).Format(time.RFC3339) },
+		"no reference": func(fx map[string]any) { delete(fx, "irr_per_usd_reference") },
+	} {
+		fx := fxInputs(now, "1020000", "1030000")
+		mut(fx)
+		if r := req(map[string]any{"kind": "fx_rate", "admin_id": "fin-1", "reason": "weekly rate", "fx_rate": fx}); r.code != 400 {
+			t.Errorf("%s: %d %v", name, r.code, r.body)
+		}
+	}
+	if r := req(map[string]any{"kind": "fx_rate", "admin_id": "System", "reason": "weekly rate", "fx_rate": fxInputs(now, "1", "1")}); r.code != 400 {
+		t.Fatalf("system as admin: %d", r.code)
+	}
+
+	// Within 2%: not flagged. 1,020,000 / 70 = 14571.42857143 IRR per AFN.
+	r := req(map[string]any{"kind": "fx_rate", "admin_id": "fin-1", "reason": "weekly rate", "fx_rate": fxInputs(now, "1020000", "1030000")})
+	if r.code != 202 || r.body["flagged"] != false || r.body["status"] != "pending" {
+		t.Fatalf("request: %d %v", r.code, r.body)
+	}
+	res := r.body["result"].(map[string]any)
+	if res["rate"] != "14571.42857143" || res["deviation_bps"] != float64(98) {
+		t.Fatalf("result: %v", res)
+	}
+	id := r.body["id"].(string)
+	if r := req(map[string]any{"kind": "fx_rate", "admin_id": "fin-2", "reason": "another", "fx_rate": fxInputs(now, "1020000", "1030000")}); r.code != 409 {
+		t.Fatalf("second pending rate: %d", r.code)
+	}
+	if rates := e.call("GET", "/api/v1/pricing/rates", "", nil); len(rates.body["items"].([]any)) != 0 {
+		t.Fatal("a rate was applied before approval")
+	}
+	decide := func(id, verb, who string) resp {
+		return e.call("POST", "/internal/v1/pricing/changes/"+id+"/"+verb, panel, map[string]any{"admin_id": who, "reason": "checked both sources"})
+	}
+	if r := decide(id, "approve", " FIN-1 "); r.code != 403 || r.errCode() != "SAME_ADMIN_NOT_ALLOWED" {
+		t.Fatalf("self-approval: %d %v", r.code, r.body)
+	}
+	r = decide(id, "approve", "fin-2")
+	if r.code != 200 || r.body["status"] != "approved" || r.body["applied_id"] == nil {
+		t.Fatalf("approve: %d %v", r.code, r.body)
+	}
+	if r := decide(id, "reject", "fin-3"); r.code != 409 {
+		t.Fatalf("decided twice: %d", r.code)
+	}
+	rates := e.call("GET", "/api/v1/pricing/rates", "", nil).body["items"].([]any)
+	if len(rates) != 1 {
+		t.Fatalf("rates: %v", rates)
+	}
+	rate := rates[0].(map[string]any)
+	if rate["rate"] != "14571.42857143" || rate["base"] != "AFN" || rate["quote"] != "IRR" || rate["created_by"] != "fin-1 (approved by fin-2)" ||
+		!strings.Contains(rate["source"].(string), "dab") || !strings.Contains(rate["source"].(string), "Bonbast") {
+		t.Fatalf("applied rate: %v", rate)
+	}
+
+	// Above 2%: flagged, still decidable by a second person; rejected here.
+	r = req(map[string]any{"kind": "fx_rate", "admin_id": "fin-1", "reason": "market moved", "fx_rate": fxInputs(now, "1100000", "1030000")})
+	if r.code != 202 || r.body["flagged"] != true || r.body["result"].(map[string]any)["deviation_bps"] != float64(680) {
+		t.Fatalf("flagged: %d %v", r.code, r.body)
+	}
+	if r := decide(r.body["id"].(string), "reject", "fin-2"); r.code != 200 || r.body["status"] != "rejected" || r.body["applied_id"] != nil {
+		t.Fatalf("reject: %d %v", r.code, r.body)
+	}
+
+	// Inputs that went stale while waiting cannot be approved.
+	r = req(map[string]any{"kind": "fx_rate", "admin_id": "fin-1", "reason": "late", "fx_rate": fxInputs(now, "1020000", "1030000")})
+	e.clock.Store(int64(24 * time.Hour))
+	if r := decide(r.body["id"].(string), "approve", "fin-2"); r.code != 422 || r.errCode() != "CHANGE_INPUTS_STALE" {
+		t.Fatalf("stale approve: %d %v", r.code, r.body)
+	}
+	e.clock.Store(0)
+
+	// Margin change: two people too.
+	rule := map[string]any{"scope": "global", "scope_ref": nil, "margin_bps": 700, "priority": 200, "active": true,
+		"valid_from": now.UTC().Format(time.RFC3339), "valid_until": nil}
+	r = req(map[string]any{"kind": "pricing_rule", "admin_id": "fin-1", "reason": "new margin", "rule": rule})
+	if r.code != 202 {
+		t.Fatalf("rule request: %d %v", r.code, r.body)
+	}
+	if rs := e.call("GET", "/internal/v1/pricing/rules", panel, nil).body["items"].([]any); len(rs) != 0 {
+		t.Fatal("rule applied before approval")
+	}
+	if r := decide(r.body["id"].(string), "approve", "fin-2"); r.code != 200 {
+		t.Fatalf("rule approve: %d %v", r.code, r.body)
+	}
+	rs := e.call("GET", "/internal/v1/pricing/rules", panel, nil).body["items"].([]any)
+	if len(rs) != 1 || rs[0].(map[string]any)["margin_bps"] != float64(700) {
+		t.Fatalf("rules: %v", rs)
+	}
+	if r := req(map[string]any{"kind": "pricing_rule", "admin_id": "fin-1", "reason": "x", "rule": rule}); r.code != 400 {
+		t.Fatalf("short reason: %d", r.code)
+	}
+	if r := req(map[string]any{"kind": "fx_rate", "admin_id": "fin-1", "reason": "mixed", "rule": rule}); r.code != 400 {
+		t.Fatalf("kind/body mismatch: %d", r.code)
+	}
+
+	// Lists, and the record is final.
+	l := e.call("GET", "/internal/v1/pricing/changes?kind=fx_rate", panel, nil)
+	if l.code != 200 || len(l.body["items"].([]any)) != 3 {
+		t.Fatalf("list: %d %v", l.code, l.body)
+	}
+	if r := e.call("GET", "/internal/v1/pricing/changes?status=open", panel, nil); r.code != 400 {
+		t.Fatalf("bad status: %d", r.code)
+	}
+	if r := e.call("GET", "/internal/v1/pricing/changes/"+id, panel, nil); r.code != 200 || r.body["decided_by"] != "fin-2" {
+		t.Fatalf("get: %d %v", r.code, r.body)
+	}
+	ctx := context.Background()
+	if _, err := e.pool.Exec(ctx, `UPDATE change_requests SET status = 'rejected' WHERE id = $1`, id); err == nil {
+		t.Fatal("a decided request was changed")
+	}
+	if _, err := e.pool.Exec(ctx, `DELETE FROM change_requests WHERE id = $1`, id); err == nil {
+		t.Fatal("a request was deleted")
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE fx_rates SET rate = 1`); err == nil {
+		t.Fatal("a rate was changed")
+	}
+	if _, err := e.pool.Exec(ctx, `INSERT INTO change_requests (id, kind, payload, result, requested_by, reason, status, decided_by, decided_at, applied_id, created_at)
+		VALUES (gen_random_uuid(), 'pricing_rule', '{}', '{}', 'a', 'abc', 'approved', 'A', now(), gen_random_uuid(), now())`); err == nil {
+		t.Fatal("database allowed the requester to approve")
 	}
 }

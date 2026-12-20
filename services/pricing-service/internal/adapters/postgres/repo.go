@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/siavashbnd/jslmport/services/pricing-service/internal/app"
@@ -85,12 +86,20 @@ func (r *Repo) Rules(ctx context.Context) ([]domain.Rule, error) {
 }
 
 func (r *Repo) CreateRule(ctx context.Context, x domain.Rule) error {
+	return insertRule(ctx, r.pool, x)
+}
+
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func insertRule(ctx context.Context, db execer, x domain.Rule) error {
 	var fee *int64
 	var cur *string
 	if x.FixedFee != nil {
 		fee, cur = &x.FixedFee.Amount, &x.FixedFee.Currency
 	}
-	_, err := r.pool.Exec(ctx, `INSERT INTO pricing_rules (`+ruleCols+`)
+	_, err := db.Exec(ctx, `INSERT INTO pricing_rules (`+ruleCols+`)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		x.ID, x.Scope, x.ScopeRef, x.MarginBPS, x.DiscountBPS, fee, cur, x.Priority, x.Active,
 		x.ValidFrom, x.ValidUntil, x.CreatedBy, x.CreatedAt)
