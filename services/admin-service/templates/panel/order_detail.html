@@ -12,7 +12,7 @@
 </div>
 <div class="card">
  <div><b>وضعیت بررسی</b></div>
- <div>نگه‌داشته: {% if order.review.held_reason %}<span class="pill bad ltr">{{ order.review.held_reason }}</span> از {{ order.review.held_at|localtime_str }}{% else %}خیر{% endif %}</div>
+ <div>نگه‌داشته: {% if order.review.held_reason %}<span class="pill bad ltr">{{ order.review.held_reason }}</span> {{ order.review.held_reason|held_label }} از {{ order.review.held_at|localtime_str }}{% else %}خیر{% endif %}</div>
  <div>نتیجه شارژ: {% if order.review.supplier_review %}<span class="pill warn">{{ order.review.supplier_review }}</span> — هیچ شارژ یا بازپرداخت دوباره‌ای تا قطعی شدن نتیجه انجام نمی‌شود{% else %}قطعی{% endif %}</div>
  <div>تلاش‌های ارسال: {{ order.review.dispatch_attempts }} · ارسال دوباره دستی: {{ order.review.retry_count }}</div>
  {% if payment %}<div>پرداخت: {{ payment.status|fa_status }} · {{ payment.amount|money }}{% if payment.paid_amount %} · پرداخت‌شده: {{ payment.paid_amount|money }}{% endif %}{% if payment.review_reason %} <span class="pill bad">{{ payment.review_reason }}</span>{% endif %}</div>{% endif %}

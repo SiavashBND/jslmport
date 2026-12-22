@@ -12,7 +12,7 @@ var allowed = map[[2]Status][]Actor{
 	{StatusCreated, StatusCancelled}:             {ActorUser, ActorAdmin, ActorSystem},
 	{StatusAwaitingPayment, StatusCancelled}:     {ActorUser, ActorAdmin, ActorSystem},
 	{StatusAwaitingPayment, StatusPaid}:          {ActorSystem},
-	{StatusAwaitingPayment, StatusPaymentFailed}: {ActorSystem},
+	{StatusAwaitingPayment, StatusPaymentFailed}: {ActorSystem, ActorAdmin}, // admin: two-person refund of a held payment (M1.10)
 	{StatusPaid, StatusProcessing}:               {ActorSystem},
 	{StatusPaid, StatusSupplierFailed}:           {ActorSystem}, // ADR-0013: refused before sending
 	{StatusProcessing, StatusCompleted}:          {ActorSystem},

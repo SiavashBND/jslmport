@@ -50,7 +50,21 @@ type Session struct {
 	CreatedAt   time.Time
 	ExpiresAt   time.Time
 	PaidAt      *time.Time
+	// Captured is set when the test paid a different amount (pay_wrong_amount).
+	Captured *int64
 }
+
+// CapturedAmount is what the "bank" took: the requested amount unless the
+// test chose to pay a different one.
+func (s *Session) CapturedAmount() money.Money {
+	if s.Captured != nil {
+		return money.Money{Amount: *s.Captured, Currency: s.Amount.Currency}
+	}
+	return s.Amount
+}
+
+// WrongAmountDelta is how much less pay_wrong_amount captures: 1,000 toman.
+const WrongAmountDelta = 10000
 
 type Gateway struct {
 	DB *pgxpool.Pool
@@ -100,9 +114,9 @@ func (g *Gateway) CreatePayment(ctx context.Context, req app.CreatePaymentReq) (
 func (g *Gateway) Session(ctx context.Context, authority string) (*Session, error) {
 	var s Session
 	err := g.DB.QueryRow(ctx, `SELECT authority, amount, currency, callback_url, description, status, reference,
-		refunded, created_at, expires_at, paid_at FROM mockgw.sessions WHERE authority = $1`, authority).
+		refunded, created_at, expires_at, paid_at, captured FROM mockgw.sessions WHERE authority = $1`, authority).
 		Scan(&s.Authority, &s.Amount.Amount, &s.Amount.Currency, &s.CallbackURL, &s.Description, &s.Status,
-			&s.Reference, &s.Refunded, &s.CreatedAt, &s.ExpiresAt, &s.PaidAt)
+			&s.Reference, &s.Refunded, &s.CreatedAt, &s.ExpiresAt, &s.PaidAt, &s.Captured)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -123,7 +137,7 @@ func (g *Gateway) Verify(ctx context.Context, authority string, amount money.Mon
 	case Paid:
 		// Like a real gateway, report what was actually captured; the service
 		// compares it with the locked amount.
-		paid := s.Amount
+		paid := s.CapturedAmount()
 		msg := ""
 		if paid != amount {
 			msg = "captured amount differs from the requested amount"
@@ -153,7 +167,7 @@ func (g *Gateway) Inquire(ctx context.Context, authority string) (app.InquiryRes
 	}
 	switch s.Status {
 	case Paid:
-		res.Status, res.Amount = app.BankPaid, s.Amount
+		res.Status, res.Amount = app.BankPaid, s.CapturedAmount()
 	case Declined, Cancelled:
 		res.Status = app.BankNotPaid
 	default:
@@ -176,7 +190,7 @@ func (g *Gateway) Refund(ctx context.Context, req app.RefundReq) (app.RefundRes,
 		}
 		var status, currency string
 		var amount, refunded int64
-		err = tx.QueryRow(ctx, `SELECT status, amount, currency, refunded FROM mockgw.sessions WHERE authority = $1 FOR UPDATE`,
+		err = tx.QueryRow(ctx, `SELECT status, coalesce(captured, amount), currency, refunded FROM mockgw.sessions WHERE authority = $1 FOR UPDATE`,
 			req.Authority).Scan(&status, &amount, &currency, &refunded)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && status != Paid) {
 			res = app.RefundRes{Message: "payment is not refundable"}
@@ -239,7 +253,7 @@ func (g *Gateway) ParseCallback(r *http.Request) (app.Callback, error) {
 // the browser to, or "" when the user "closed the browser" (paid without
 // returning, used to exercise the verify job).
 func (g *Gateway) Act(ctx context.Context, authority, action string) (*Session, string, error) {
-	status := map[string]string{"pay": Paid, "pay_no_return": Paid, "decline": Declined, "cancel": Cancelled}[action]
+	status := map[string]string{"pay": Paid, "pay_no_return": Paid, "pay_wrong_amount": Paid, "decline": Declined, "cancel": Cancelled}[action]
 	if status == "" {
 		return nil, "", ErrUnknownAction
 	}
@@ -249,8 +263,13 @@ func (g *Gateway) Act(ctx context.Context, authority, action string) (*Session, 
 		r := fmt.Sprintf("%d", 100000000000+now.UnixNano()%900000000000)
 		ref = &r
 	}
-	tag, err := g.DB.Exec(ctx, `UPDATE mockgw.sessions SET status = $2, reference = $3, paid_at = CASE WHEN $2 = 'paid' THEN $4::timestamptz END
-		WHERE authority = $1 AND status = 'pending' AND expires_at > $4`, authority, status, ref, now)
+	// pay_wrong_amount: the "bank" captures 1,000 toman less than requested,
+	// to exercise the hold for review (never possible with the real gateway
+	// adapter, which reports what the bank says).
+	wrong := action == "pay_wrong_amount"
+	tag, err := g.DB.Exec(ctx, `UPDATE mockgw.sessions SET status = $2, reference = $3, paid_at = CASE WHEN $2 = 'paid' THEN $4::timestamptz END,
+		captured = CASE WHEN $5 AND amount > $6 THEN amount - $6 END
+		WHERE authority = $1 AND status = 'pending' AND expires_at > $4`, authority, status, ref, now, wrong, int64(WrongAmountDelta))
 	if err != nil {
 		return nil, "", err
 	}

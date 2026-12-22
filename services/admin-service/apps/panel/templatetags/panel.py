@@ -74,3 +74,20 @@ def bps_pct(value):
 @register.filter
 def get(d, key):
     return (d or {}).get(key)
+
+
+HELD_REASONS = {
+    "payment_needs_review": "بانک مبلغی متفاوت با قیمت برداشت کرده؛ فقط بازگرداندن دونفره",
+    "paid_amount_mismatch": "مبلغ پرداخت با قیمت قفل‌شده برابر نیست",
+    "payment_mismatch": "پرداخت با سفارش هم‌خوان نیست",
+    "paid_after_close": "پرداخت پس از بسته شدن سفارش رسید",
+    "supplier_order_mismatch": "سفارش تأمین‌کننده با این سفارش هم‌خوان نیست",
+    "supplier_face_value_mismatch": "مبلغ شارژ تأمین‌کننده با سفارش برابر نیست",
+    "supplier_succeeded_after_failure": "تأمین‌کننده پس از اعلام شکست، موفقیت گزارش داد",
+}
+
+
+@register.filter
+def held_label(code):
+    """Persian explanation of a hold reason (the code stays visible too)."""
+    return HELD_REASONS.get(code or "", "")

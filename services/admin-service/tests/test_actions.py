@@ -145,3 +145,20 @@ def test_product_english_name_must_fit_one_sms(fake_api):
     assert c.post("/catalog/products/0b6f7d6e-1a2b-4c3d-8e9f-001122334456/", data).status_code == 302
     ((_, (_, body), _),) = fake_api.called("update_product")
     assert body["code"] == "ROSHAN-100" and body["name_en"] == "Roshan 100 AFN"
+
+
+def test_held_payment_offers_only_the_two_person_refund(fake_api):
+    """The bank captured another amount: no cancel, no plain release; only a
+    refund request, and the explanation is shown in Persian."""
+    fake_api.order = {
+        **fake_api.order,
+        "status": "AwaitingPayment",
+        "review": {**fake_api.order["review"], "held_reason": "payment_needs_review", "held_at": "2026-12-22T08:00:00Z"},
+    }
+    page = signed_in(make_staff("ops9", OPERATIONS)).get(f"/orders/{ORDER_ID}/").content.decode()
+    assert 'value="refund"' in page or "/refund/" in page
+    assert "/cancel/" not in page and "/release/" not in page
+    assert "فقط بازگرداندن دونفره" in page
+    # Finance sees no request button (operations asks, finance approves).
+    page = signed_in(make_staff("fin9", FINANCE)).get(f"/orders/{ORDER_ID}/").content.decode()
+    assert "/refund/" not in page

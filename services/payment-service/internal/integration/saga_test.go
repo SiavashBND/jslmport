@@ -278,3 +278,77 @@ func TestBankReconciliationFindsDifferences(t *testing.T) {
 		t.Fatalf("list: %d %v", list.code, list.body)
 	}
 }
+
+// A payment held because the bank captured another amount is refunded, once
+// two people approved it at order-service, for exactly what the bank
+// captured: never more, and never when the captured amount is unknown.
+func TestHeldPaymentRefundedForWhatTheBankCaptured(t *testing.T) {
+	e := setup(t)
+	order, id, redirect := e.newIntent()
+	callback := e.payAt(redirect, "pay_wrong_amount")
+	if cb := e.do("GET", callback, "", nil); cb.code != 302 {
+		t.Fatalf("callback: %d", cb.code)
+	}
+	p := e.payment(id)
+	captured := int64(payAmount - 10000)
+	if p["status"] != "needs_review" || p["paid_amount"].(map[string]any)["amount"] != float64(captured) {
+		t.Fatalf("not held with the captured amount: %v", p)
+	}
+	user := uuid.MustParse(p["user_id"].(string))
+
+	// The locked amount is more than the bank holds: refused, kept on file.
+	if _, err := e.deliver(refundEvent(t, "order-service", refundPayload(order, user, id, payAmount, "too-much-"+order.String()))); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM refunds WHERE status = 'failed' AND failure_reason = 'exceeds refundable amount'`); n != 1 {
+		t.Fatalf("refund above the captured amount not refused: %d", n)
+	}
+	// Exactly what was captured: sent once, payment refunded, one event.
+	if _, err := e.deliver(refundEvent(t, "order-service", refundPayload(order, user, id, captured, "refund-"+order.String()))); err != nil {
+		t.Fatal(err)
+	}
+	e.sendRefunds()
+	if p := e.payment(id); p["status"] != "refunded" || p["refunded_amount"].(map[string]any)["amount"] != float64(captured) {
+		t.Fatalf("after refund: %v", p)
+	}
+	if n := e.count(`SELECT count(*) FROM mockgw.refunds`); n != 1 {
+		t.Fatalf("bank refunds: %d", n)
+	}
+	if n := refundedEvents(e.events(id)); n != 1 {
+		t.Fatalf("RefundCompleted events: %d", n)
+	}
+
+	// Reconciliation compares a refunded held payment with what the bank
+	// captured, not with the locked price: no false difference.
+	now := time.Now()
+	run, err := e.svc.ReconcileBank(context.Background(), now.Add(-time.Hour), now.Add(time.Hour), "manual", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mm, _ := e.svc.RunMismatches(context.Background(), run.ID)
+	for _, m := range mm {
+		if m.PaymentID != nil && m.PaymentID.String() == id {
+			t.Fatalf("false reconciliation difference: %+v", m)
+		}
+	}
+
+	// Held without a confirmed amount (receipt of another order): nothing
+	// goes back automatically.
+	_, idA, redirectA := e.newIntent()
+	e.do("GET", e.payAt(redirectA), "", nil)
+	refA := e.payment(idA)["gateway_reference"].(string)
+	orderB, idB, redirectB := e.newIntent()
+	callbackB := e.payAt(redirectB)
+	e.exec(`UPDATE mockgw.sessions SET reference = $2 WHERE authority = (SELECT authority FROM payment_intents WHERE id = $1)`, idB, refA)
+	e.do("GET", callbackB, "", nil)
+	pb := e.payment(idB)
+	if pb["status"] != "needs_review" {
+		t.Fatalf("B not held: %v", pb)
+	}
+	if _, err := e.deliver(refundEvent(t, "order-service", refundPayload(orderB, uuid.MustParse(pb["user_id"].(string)), idB, 1000, "refund-"+orderB.String()))); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM refunds WHERE refund_ref = $1 AND status = 'failed'`, "refund-"+orderB.String()); n != 1 {
+		t.Fatal("refund of a held payment with an unconfirmed amount was not refused")
+	}
+}

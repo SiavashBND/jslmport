@@ -745,9 +745,14 @@ func TestRefunds(t *testing.T) {
 // ---- attack tests (fraud controls, ADR-0011) --------------------------------
 
 // payAt pays the session at the bank and returns the signed callback URL.
-func (e *env) payAt(redirect string) string {
+// payAt presses a button on the mock bank page ("pay" by default).
+func (e *env) payAt(redirect string, action ...string) string {
 	e.t.Helper()
-	res := e.act(redirect, "pay")
+	a := "pay"
+	if len(action) > 0 {
+		a = action[0]
+	}
+	res := e.act(redirect, a)
 	if res.code != 303 {
 		e.t.Fatalf("pay: %d %s", res.code, res.raw)
 	}

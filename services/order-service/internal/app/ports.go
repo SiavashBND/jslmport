@@ -71,6 +71,10 @@ type PaymentIntent struct {
 	ID          uuid.UUID `json:"id"`
 	Status      string    `json:"status"`
 	RedirectURL *string   `json:"redirect_url"`
+	// Set when the payment is held for review: why, and what the bank
+	// reported as captured (nil when it did not confirm an amount).
+	ReviewReason *string      `json:"review_reason"`
+	PaidAmount   *money.Money `json:"paid_amount"`
 }
 
 // Payments is payment-service's internal API. It is idempotent per order:

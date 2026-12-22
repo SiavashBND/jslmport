@@ -117,6 +117,9 @@ def orders(request):
     return render(request, "panel/orders.html", {"items": items, "next_cursor": page.get("next_cursor"), "statuses": STATUSES, "q": q})
 
 
+HELD_PAYMENT_REVIEW = "payment_needs_review"
+
+
 def _available_actions(role, order: dict, pending: list[dict], username: str) -> list[dict]:
     """Buttons that make sense for this order and role. The services decide
     for real; this only avoids offering what would be refused."""
@@ -131,12 +134,17 @@ def _available_actions(role, order: dict, pending: list[dict], username: str) ->
         if allowed(role, perm):
             out.append({"action": action, "label": label, "danger": danger})
 
-    if st in ("Created", "AwaitingPayment"):
+    held_payment = review.get("held_reason") == HELD_PAYMENT_REVIEW
+    if st in ("Created", "AwaitingPayment") and not held:
         add("cancel", "لغو سفارش", True)
     if st == "SupplierFailed" and not held and "refund" not in pend:
         add("retry", "ارسال دوباره به تأمین‌کننده")
         add("refund", "درخواست بازپرداخت")
-    if held and "release_hold" not in pend:
+    if held_payment and "refund" not in pend:
+        # The bank captured another amount: the only way out is a two-person
+        # refund of what it captured (never a top-up, never a plain release).
+        add("refund", "درخواست بازگرداندن مبلغ برداشت‌شده (دونفره)")
+    elif held and "release_hold" not in pend:
         add("release", "درخواست آزادسازی سفارش نگه‌داشته‌شده")
     for kind, approve, reject in (("refund", "refund_approve", "refund_reject"), ("release_hold", "release_approve", "release_reject")):
         a = pend.get(kind)

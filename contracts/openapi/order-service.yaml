@@ -317,7 +317,9 @@ paths:
       operationId: requestRefund
       summary: Request a refund (admin, first of two)
       description: |
-        Records a refund request for a SupplierFailed order. Nothing moves until a
+        Records a refund request for a SupplierFailed order, or for an order held
+        because its payment is under review at payment-service (the bank captured
+        another amount: held_reason payment_needs_review). Nothing moves until a
         different admin approves it (two-person rule, enforced here and in the
         database). Audited. Requires scope admin.
       tags: [orders-internal]
@@ -339,16 +341,22 @@ paths:
           description: INVALID_TRANSITION, or REFUND_REQUEST_ALREADY_PENDING.
           content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
         '422':
-          description: PAYMENT_NOT_FOUND — the order has no payment to refund.
+          description: |
+            PAYMENT_NOT_FOUND — the order has no payment to refund; PAID_AMOUNT_UNKNOWN —
+            the held payment has no amount confirmed by the bank (settled with the bank, not here).
           content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+        '503': { $ref: './components/common.yaml#/components/responses/ServiceUnavailable' }
   /internal/v1/orders/{id}/refund/approve:
     post:
       operationId: approveRefund
       summary: Approve the pending refund (admin, second of two)
       description: |
         SupplierFailed → RefundPending and RefundRequested, in one transaction with
-        the decision and its audit entry. The approver must differ from the
-        requester (403 SAME_ADMIN_NOT_ALLOWED). Requires scope admin.
+        the decision and its audit entry. For an order held because its payment is
+        under review: payment-service is asked again for what the bank captured, then
+        AwaitingPayment → PaymentFailed with the hold lifted, and RefundRequested asks
+        for exactly the captured amount (never a top-up). The approver must differ from
+        the requester (403 SAME_ADMIN_NOT_ALLOWED). Requires scope admin.
       tags: [orders-internal]
       security: [{ serviceAuth: [] }]
       parameters:
@@ -364,8 +372,9 @@ paths:
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
         '422':
-          description: NO_PENDING_REFUND_REQUEST or PAYMENT_NOT_FOUND.
+          description: NO_PENDING_REFUND_REQUEST, PAYMENT_NOT_FOUND or PAID_AMOUNT_UNKNOWN.
           content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
+        '503': { $ref: './components/common.yaml#/components/responses/ServiceUnavailable' }
   /internal/v1/orders/{id}/refund/reject:
     post:
       operationId: rejectRefund
@@ -920,7 +929,8 @@ components:
           description: |
             paid_amount_mismatch, payment_mismatch, paid_after_close,
             supplier_order_mismatch, supplier_face_value_mismatch,
-            supplier_succeeded_after_failure.
+            supplier_succeeded_after_failure, payment_needs_review (the payment is held
+            for review at payment-service; resolved only by a two-person refund).
         held_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }
         supplier_review: { type: [string, 'null'], enum: [unknown, needs_review, null] }
         supplier_review_at: { oneOf: [{ $ref: './components/common.yaml#/components/schemas/Timestamp' }, { type: 'null' }] }

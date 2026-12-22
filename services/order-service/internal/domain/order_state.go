@@ -53,9 +53,12 @@ var transitions = map[edge][]Actor{
 	// Cancel before payment: the user, an admin, or the 30-minute expiry.
 	{StatusCreated, StatusCancelled}:         {ActorUser, ActorAdmin, ActorSystem},
 	{StatusAwaitingPayment, StatusCancelled}: {ActorUser, ActorAdmin, ActorSystem},
-	// Payment outcome (PaymentSucceeded / PaymentFailed events).
-	{StatusAwaitingPayment, StatusPaid}:          {ActorSystem},
-	{StatusAwaitingPayment, StatusPaymentFailed}: {ActorSystem},
+	// Payment outcome (PaymentSucceeded / PaymentFailed events)...
+	{StatusAwaitingPayment, StatusPaid}: {ActorSystem},
+	// ...or, for a payment the bank captured with another amount (held for
+	// review), two admins agreed to send that money back: the order is not
+	// paid and is never topped up. Added in M1.10.
+	{StatusAwaitingPayment, StatusPaymentFailed}: {ActorSystem, ActorAdmin},
 	// Sent to provider-engine.
 	{StatusPaid, StatusProcessing}: {ActorSystem},
 	// provider-engine refused the order before anything was sent (product

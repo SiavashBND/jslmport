@@ -165,11 +165,18 @@ func TestHoldForReview(t *testing.T) {
 	if in.Status != StatusNeedsReview || *in.ReviewReason != ReviewAmountMismatch || *in.PaidAmount != 900 || *in.GatewayReference != "REF" {
 		t.Fatalf("%+v", in)
 	}
-	if in.Status.IsOpen() || in.Status.IsPaid() || in.Refundable() != 0 {
-		t.Fatal("a held payment is neither open, paid nor refundable")
+	// Neither open nor paid; refundable only up to what the bank captured
+	// (the refund itself is approved by two people at order-service).
+	if in.Status.IsOpen() || in.Status.IsPaid() || in.Captured() != 900 || in.Refundable() != 900 {
+		t.Fatalf("held payment: captured %d refundable %d", in.Captured(), in.Refundable())
 	}
-	if err := in.ApplyRefund(100, now); err == nil {
-		t.Fatal("refund of a held payment")
+	if err := in.ApplyRefund(901, now); err == nil {
+		t.Fatal("refund above the captured amount")
+	}
+	unknown := Intent{Status: StatusRedirected, Amount: money.Money{Amount: 1000, Currency: "IRR"}}
+	_ = unknown.Hold(ReviewAmountNotConfirmed, "REF", nil, "", now)
+	if unknown.Refundable() != 0 || unknown.ApplyRefund(1, now) == nil {
+		t.Fatal("a held payment with an unconfirmed amount must not be refundable")
 	}
 	if err := in.Hold(ReviewAmountMismatch, "", nil, "", now); err == nil {
 		t.Fatal("hold twice")
@@ -180,7 +187,13 @@ func TestHoldForReview(t *testing.T) {
 			t.Fatalf("hold from %s", from)
 		}
 	}
-	if !CanTransition(StatusNeedsReview, StatusSucceeded) || !CanTransition(StatusNeedsReview, StatusFailed) || CanTransition(StatusNeedsReview, StatusRefunded) {
+	if !CanTransition(StatusNeedsReview, StatusSucceeded) || !CanTransition(StatusNeedsReview, StatusFailed) ||
+		!CanTransition(StatusNeedsReview, StatusRefunded) || CanTransition(StatusRefunded, StatusNeedsReview) {
 		t.Fatal("review resolution transitions")
+	}
+	// Refunding exactly the captured amount closes it as refunded, and the
+	// locked amount no longer matters.
+	if err := in.ApplyRefund(900, now); err != nil || in.Status != StatusRefunded || in.Refundable() != 0 || in.Captured() != 900 {
+		t.Fatalf("full refund of a held payment: %v %+v", err, in)
 	}
 }

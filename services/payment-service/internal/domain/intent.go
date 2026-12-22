@@ -59,8 +59,9 @@ const DefaultTTL = 20 * time.Minute
 var transitions = map[Status][]Status{
 	StatusCreated:    {StatusRedirected, StatusExpired},
 	StatusRedirected: {StatusSucceeded, StatusFailed, StatusExpired, StatusNeedsReview},
-	// Resolved only by a person (admin panel, with two-person approval).
-	StatusNeedsReview:       {StatusSucceeded, StatusFailed},
+	// Resolved only by people (two-person approval at order-service): the
+	// money the bank captured goes back to the buyer.
+	StatusNeedsReview:       {StatusSucceeded, StatusFailed, StatusPartiallyRefunded, StatusRefunded},
 	StatusSucceeded:         {StatusPartiallyRefunded, StatusRefunded},
 	StatusPartiallyRefunded: {StatusPartiallyRefunded, StatusRefunded},
 }
@@ -173,12 +174,28 @@ func (in *Intent) Fail(reason FailureReason, message string, now time.Time) erro
 	return nil
 }
 
-// Refundable is what is left to refund, in minor units.
+// Captured is what the bank holds for this payment: the locked amount, or,
+// for a payment held because the bank reported another amount, that amount.
+// It is zero when nothing was captured or the amount is unknown.
+func (in *Intent) Captured() int64 {
+	switch {
+	case in.ReviewReason != nil && in.PaidAmount != nil:
+		return *in.PaidAmount
+	case in.ReviewReason != nil:
+		return 0 // held without a confirmed amount: nothing to send back automatically
+	case in.Status.IsPaid():
+		return in.Amount.Amount
+	}
+	return 0
+}
+
+// Refundable is what is left to refund, in minor units. A payment held for
+// review can be refunded only up to what the bank reported as captured.
 func (in *Intent) Refundable() int64 {
-	if !in.Status.IsPaid() {
+	if !in.Status.IsPaid() && in.Status != StatusNeedsReview {
 		return 0
 	}
-	return in.Amount.Amount - in.RefundedAmount
+	return max(in.Captured()-in.RefundedAmount, 0)
 }
 
 // ApplyRefund adds a completed refund.
@@ -187,7 +204,7 @@ func (in *Intent) ApplyRefund(amount int64, now time.Time) error {
 		return fmt.Errorf("refund of %d exceeds the refundable %d", amount, in.Refundable())
 	}
 	to := StatusPartiallyRefunded
-	if in.RefundedAmount+amount == in.Amount.Amount {
+	if in.RefundedAmount+amount == in.Captured() {
 		to = StatusRefunded
 	}
 	if err := in.move(to, now); err != nil {

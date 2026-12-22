@@ -802,3 +802,77 @@ func TestHoldReleaseTakesTwoPeople(t *testing.T) {
 		t.Fatalf("stats range: %d", r.code)
 	}
 }
+
+// A payment the bank captured with another amount holds its order; the only
+// way out is a refund of what the bank captured, requested by one admin and
+// approved by another. The order is never topped up; the approval checks
+// payment-service again; no captured amount, no refund from here.
+func TestHeldPaymentRefundTakesTwoPeople(t *testing.T) {
+	e := setup(t)
+	user := uuid.New()
+	act := func(path, who, k string) resp {
+		return e.call("POST", "/internal/v1/orders/"+path, e.admin(), map[string]any{"admin_id": who, "reason": "bank captured 1,000 toman less"}, key(k))
+	}
+	id, payment := e.awaiting(user, "hp1")
+	captured := int64(payAmount - 10000)
+	setIntent := func(orderID string, fields map[string]any) {
+		e.payments.mu.Lock()
+		for k, v := range fields {
+			e.payments.intents[orderID][k] = v
+		}
+		e.payments.mu.Unlock()
+	}
+	setIntent(id, map[string]any{"status": "needs_review", "review_reason": "amount_mismatch",
+		"paid_amount": map[string]any{"amount": captured, "currency": "IRR"}})
+	e.clock.Store(int64(31 * time.Minute))
+	if _, err := e.svc.ExpireUnpaid(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if review(e.get(id))["held_reason"] != "payment_needs_review" {
+		t.Fatalf("not held: %v", e.get(id))
+	}
+	// Held: no cancel, no release-and-forget top-up, one requester.
+	if r := e.call("POST", "/internal/v1/orders/"+id+"/cancel", e.admin(), map[string]any{"admin_id": "ops-1", "reason": "buyer asked"}); r.code != 409 {
+		t.Fatalf("cancel of a held order: %d %v", r.code, r.body)
+	}
+	if r := act(id+"/refund", "ops-1", "r1"); r.code != 202 || r.body["kind"] != "refund" {
+		t.Fatalf("request: %d %v", r.code, r.body)
+	}
+	if r := act(id+"/refund/approve", "ops-1", "r2"); r.code != 403 || r.errCode() != app.CodeSameAdmin {
+		t.Fatalf("self-approval: %d %v", r.code, r.body)
+	}
+	// payment-service is asked again at approval: unreachable → nothing moves.
+	e.payments.down.Store(true)
+	if r := act(id+"/refund/approve", "fin-1", "r3"); r.code < 500 {
+		t.Fatalf("approval without payment-service: %d %v", r.code, r.body)
+	}
+	e.payments.down.Store(false)
+	r := act(id+"/refund/approve", "fin-1", "r4")
+	if r.code != 200 || r.body["order"].(map[string]any)["status"] != "PaymentFailed" || review(r.body["order"].(map[string]any))["held_reason"] != nil {
+		t.Fatalf("approve: %d %v", r.code, r.body)
+	}
+	var amount int64
+	var pid string
+	if err := e.pool.QueryRow(context.Background(), `SELECT (payload->'payload'->'amount'->>'amount')::bigint, payload->'payload'->>'payment_id'
+		FROM outbox WHERE aggregate_id = $1 AND event_type = 'RefundRequested'`, id).Scan(&amount, &pid); err != nil {
+		t.Fatal(err)
+	}
+	if amount != captured || pid != payment {
+		t.Fatalf("RefundRequested asks %d for %s, want %d for %s", amount, pid, captured, payment)
+	}
+	if n := e.count(`SELECT count(*) FROM admin_audit WHERE target_id = $1 AND action IN ('refund.requested', 'refund.approved')`, id); n != 2 {
+		t.Fatalf("audit entries: %d", n)
+	}
+	if n := e.count(`SELECT count(*) FROM order_status_history WHERE order_id = $1 AND to_status IN ('Paid', 'Processing')`, id); n != 0 {
+		t.Fatal("a held payment's order moved towards a top-up")
+	}
+
+	// Held without a confirmed amount: refused at request time.
+	id2, _ := e.awaiting(user, "hp2")
+	setIntent(id2, map[string]any{"status": "needs_review", "review_reason": "reference_reused", "paid_amount": nil})
+	e.clock.Store(int64(62 * time.Minute))
+	_, _ = e.svc.ExpireUnpaid(context.Background())
+	if r := act(id2+"/refund", "ops-1", "r5"); r.code != 422 || r.errCode() != app.CodePaidAmountUnknown {
+		t.Fatalf("refund with an unknown captured amount: %d %v", r.code, r.body)
+	}
+}

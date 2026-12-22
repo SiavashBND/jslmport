@@ -10,6 +10,7 @@ import (
 
 	"github.com/siavashbnd/jslmport/services/payment-service/internal/domain"
 	"github.com/siavashbnd/jslmport/shared/go/apperr"
+	"github.com/siavashbnd/jslmport/shared/go/money"
 )
 
 // Nightly reconciliation of our payments against the bank: every payment
@@ -168,7 +169,7 @@ func (s *Service) compareWithBank(ctx context.Context, in domain.Intent) []Misma
 			add(KindMissingAtBank, bank, nil)
 		case res.Status != BankPaid:
 			add(KindNotPaidAtBank, bank, nil)
-		case res.Amount != in.Amount:
+		case res.Amount != money.Money{Amount: in.Captured(), Currency: in.Amount.Currency}:
 			add(KindAmountDiffers, bank, nil)
 		case res.Refunded != in.RefundedAmount:
 			add(KindRefundDiffers, bank, nil)

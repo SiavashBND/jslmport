@@ -35,6 +35,7 @@ const (
 	CodeOrderRefused       = "ORDER_REFUSED"
 	CodeSameAdmin          = "SAME_ADMIN_NOT_ALLOWED"
 	CodeOrderNotHeld       = "ORDER_NOT_HELD"
+	CodePaidAmountUnknown  = "PAID_AMOUNT_UNKNOWN"
 	CodeNoPendingApproval  = "NO_PENDING_REFUND_REQUEST"
 	CodeApprovalPending    = "REFUND_REQUEST_ALREADY_PENDING"
 	CodeAuditChainBroken   = "AUDIT_CHAIN_BROKEN"
@@ -425,12 +426,61 @@ type RefundApproval struct {
 	DecidedAt    *time.Time `json:"decided_at"`
 }
 
+// HeldPaymentReview is the hold reason of an order whose payment the bank
+// captured in a way that does not match the locked price (payment-service
+// holds it as needs_review). Its only way out is a two-person refund of
+// what the bank captured; the order is never topped up.
+const HeldPaymentReview = "payment_needs_review"
+
+func heldForPayment(o domain.Order) bool {
+	return o.Status == domain.StatusAwaitingPayment && o.HeldReason != nil && *o.HeldReason == HeldPaymentReview
+}
+
+// capturedForRefund asks payment-service, at request and again at approval,
+// what the bank captured for a held payment. Without a confirmed amount
+// (e.g. a receipt that already paid another order) nothing is refunded
+// from here: finance settles it with the bank.
+func (s *Service) capturedForRefund(ctx context.Context, o domain.Order) (money.Money, error) {
+	if o.PaymentID == nil || s.Payments == nil {
+		return money.Money{}, apperr.BusinessRule(CodeNoPayment, "order has no payment to refund")
+	}
+	pi, err := s.Payments.GetIntent(ctx, *o.PaymentID)
+	if err != nil {
+		return money.Money{}, s.peerError(err, CodePaymentUnavailable, "payment")
+	}
+	if pi.Status != "needs_review" || pi.PaidAmount == nil || pi.PaidAmount.Amount <= 0 ||
+		pi.PaidAmount.Currency != o.PayAmount.Currency {
+		return money.Money{}, apperr.BusinessRule(CodePaidAmountUnknown,
+			"the bank did not confirm a captured amount for this payment; settle it with the bank").
+			WithDetails(map[string]any{"payment_status": pi.Status, "review_reason": pi.ReviewReason})
+	}
+	return *pi.PaidAmount, nil
+}
+
 // RequestRefund records a refund request; nothing moves until a second,
-// different admin approves it.
+// different admin approves it. It covers a failed top-up (SupplierFailed)
+// and a payment held because the bank captured another amount.
 func (s *Service) RequestRefund(ctx context.Context, id uuid.UUID, a Admin, reason string) (RefundApproval, error) {
 	o, err := s.Get(ctx, id, nil)
 	if err != nil {
 		return RefundApproval{}, err
+	}
+	if heldForPayment(o) {
+		captured, err := s.capturedForRefund(ctx, o)
+		if err != nil {
+			return RefundApproval{}, err
+		}
+		ra := RefundApproval{ID: uuid.Must(uuid.NewV7()), Kind: ApprovalRefund, OrderID: id, RequestedBy: a.ID, Reason: reason,
+			Status: "pending", CreatedAt: s.now()}
+		audit := s.audit(ctx, a, "refund.requested", "order", id.String(), reason,
+			map[string]any{"status": o.Status, "held_reason": *o.HeldReason, "locked": o.PayAmount, "captured": captured}, ra)
+		if err := s.Repo.CreateRefundApproval(ctx, ra, audit); err != nil {
+			if errors.Is(err, ErrDuplicate) {
+				return RefundApproval{}, apperr.New(http.StatusConflict, CodeApprovalPending, "a refund request for this order is already waiting for approval")
+			}
+			return RefundApproval{}, err
+		}
+		return ra, nil
 	}
 	if err := domain.CheckTransition(o.Status, domain.StatusRefundPending, domain.ActorAdmin); err != nil {
 		return RefundApproval{}, apperr.InvalidTransition(string(o.Status), string(domain.StatusRefundPending)).
@@ -481,6 +531,9 @@ func (s *Service) DecideRefund(ctx context.Context, id uuid.UUID, a Admin, appro
 	}
 	decided.Status = "approved"
 	reason := ra.Reason + " (approved by " + a.ID + ")"
+	if cur, err := s.Get(ctx, id, nil); err == nil && heldForPayment(cur) {
+		return s.refundHeldPayment(ctx, cur, a, ra, decided, reason, note)
+	}
 	o, err := s.transitionWith(ctx, id, nil,
 		domain.Change{To: domain.StatusRefundPending, Actor: domain.ActorAdmin, ActorID: a.ID, Reason: reason},
 		s.refundEvent(ctx, ra.Reason, domain.ActorAdmin),
@@ -495,6 +548,43 @@ func (s *Service) DecideRefund(ctx context.Context, id uuid.UUID, a Admin, appro
 		return domain.Order{}, RefundApproval{}, err
 	}
 	return o, decided, nil
+}
+
+// refundHeldPayment is the approved refund of a payment held for review:
+// the captured amount is checked again with payment-service, the order goes
+// AwaitingPayment → PaymentFailed with the hold lifted, and RefundRequested
+// asks for exactly what the bank captured, all in one transaction.
+func (s *Service) refundHeldPayment(ctx context.Context, o domain.Order, a Admin, ra *RefundApproval, decided RefundApproval,
+	reason, note string) (domain.Order, RefundApproval, error) {
+	captured, err := s.capturedForRefund(ctx, o)
+	if err != nil {
+		return domain.Order{}, RefundApproval{}, err
+	}
+	out, err := s.transitionCore(ctx, o.ID, nil,
+		domain.Change{To: domain.StatusPaymentFailed, Actor: domain.ActorAdmin, ActorID: a.ID,
+			Reason: "the bank captured another amount than the price; " + reason},
+		func(x *domain.Order) { x.HeldReason, x.HeldAt = nil, nil },
+		func(x domain.Order) ([]Event, error) {
+			ev, err := s.event(ctx, x, "RefundRequested", map[string]any{
+				"refund_ref": "refund-" + x.ID.String(), "order_id": x.ID, "payment_id": *x.PaymentID,
+				"user_id": x.UserID, "amount": captured, "reason": ra.Reason, "actor": domain.ActorAdmin,
+			})
+			return []Event{ev}, err
+		},
+		func(before, after domain.Order) SaveExtras {
+			return SaveExtras{
+				Audit: s.audit(ctx, a, "refund.approved", "order", o.ID.String(), note,
+					map[string]any{"status": before.Status, "held_reason": HeldPaymentReview, "locked": before.PayAmount, "request": ra},
+					map[string]any{"status": after.Status, "refund": captured}),
+				Approval: &decided,
+			}
+		}, HeldPaymentReview)
+	if err != nil {
+		return domain.Order{}, RefundApproval{}, err
+	}
+	s.Log.WarnContext(ctx, "held payment refunded by two admins", "order_id", o.ID, "requested_by", ra.RequestedBy,
+		"approved_by", a.ID, "refund", captured.Amount)
+	return out, decided, nil
 }
 
 // ---- releasing held orders, two-person (M1.9) ------------------------------------
@@ -601,7 +691,13 @@ func (s *Service) cancelUnpaid(ctx context.Context, id uuid.UUID) (bool, error) 
 		case "failed", "expired":
 		case "created", "redirected":
 			return false, nil // payment-service's verify job closes it first
-		default: // succeeded, needs_review, refunds: money moved
+		case "needs_review":
+			// The bank captured money that does not match the price: hold the
+			// order so it shows in the panel; two people decide (refund).
+			paymentConflicts.Inc()
+			return false, s.hold(ctx, o.ID, HeldPaymentReview, map[string]any{
+				"payment_id": pi.ID, "review_reason": pi.ReviewReason, "paid_amount": pi.PaidAmount, "locked": o.PayAmount})
+		default: // succeeded, refunds: money moved
 			paymentConflicts.Inc()
 			_ = s.Repo.RecordRisk(ctx, RiskEvent{Rule: "unpaid_timeout_payment_" + pi.Status, UserID: &o.UserID,
 				RecipientMSISDN: o.RecipientMSISDN, OrderID: &o.ID, Details: map[string]any{"payment_id": pi.ID}, CreatedAt: s.now()})

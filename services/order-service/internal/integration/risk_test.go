@@ -373,9 +373,21 @@ func TestUnpaidTimeoutRespectsPayment(t *testing.T) {
 		}
 	}
 	rules := strings.Join(e.riskRules(), ",")
-	if rules != "unpaid_timeout_payment_succeeded,unpaid_timeout_payment_needs_review" &&
-		rules != "unpaid_timeout_payment_needs_review,unpaid_timeout_payment_succeeded" {
+	if rules != "unpaid_timeout_payment_succeeded,held_payment_needs_review" &&
+		rules != "held_payment_needs_review,unpaid_timeout_payment_succeeded" {
 		t.Fatalf("risk events: %s", rules)
+	}
+	// The payment held for review holds its order (it shows in the panel and
+	// is not swept again); a second sweep records nothing new.
+	if o := e.call("GET", "/api/v1/orders/"+ids["needs_review"], tok, nil); o.body["status"] != "AwaitingPayment" {
+		t.Fatal(o.body)
+	}
+	if n := e.count(`SELECT count(*) FROM orders WHERE id = $1 AND held_reason = 'payment_needs_review'`, ids["needs_review"]); n != 1 {
+		t.Fatal("order of a held payment not held")
+	}
+	_, _ = e.svc.ExpireUnpaid(context.Background())
+	if n := e.count(`SELECT count(*) FROM risk_events WHERE rule = 'held_payment_needs_review'`); n != 1 {
+		t.Fatalf("held order swept again: %d", n)
 	}
 	// payment-service unreachable: nothing is cancelled blindly.
 	id := e.place(user, tok, "+93790000077", "t-down").body["id"].(string)

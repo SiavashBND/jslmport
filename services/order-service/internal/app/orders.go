@@ -396,12 +396,19 @@ func (s *Service) transitionFull(ctx context.Context, id uuid.UUID, c domain.Cha
 // does not move: a person decides first.
 func (s *Service) transitionOwned(ctx context.Context, id uuid.UUID, owner *uuid.UUID, c domain.Change, mutate func(o *domain.Order),
 	evs func(o domain.Order) ([]Event, error), extras func(before, after domain.Order) SaveExtras) (domain.Order, error) {
+	return s.transitionCore(ctx, id, owner, c, mutate, evs, extras, "")
+}
+
+// transitionCore is transitionOwned; heldFor names the one hold reason a
+// two-person decision may resolve with this change (mutate clears it).
+func (s *Service) transitionCore(ctx context.Context, id uuid.UUID, owner *uuid.UUID, c domain.Change, mutate func(o *domain.Order),
+	evs func(o domain.Order) ([]Event, error), extras func(before, after domain.Order) SaveExtras, heldFor string) (domain.Order, error) {
 	for range 3 {
 		o, err := s.Get(ctx, id, owner)
 		if err != nil {
 			return domain.Order{}, err
 		}
-		if o.HeldReason != nil {
+		if o.HeldReason != nil && (heldFor == "" || *o.HeldReason != heldFor) {
 			return domain.Order{}, apperr.New(http.StatusConflict, CodeOrderHeld, "the order is held for review").
 				WithDetails(map[string]any{"reason": *o.HeldReason})
 		}

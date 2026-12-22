@@ -93,9 +93,12 @@ func (s *Service) QueueRefund(ctx context.Context, req RefundRequest) (domain.Re
 	}
 	// Checked after recording, so the refused request stays on file as a
 	// failed refund (and is alerted) instead of disappearing into the DLQ.
-	if !in.Status.IsPaid() || req.Amount.Amount > in.Refundable() {
+	// A payment held for review (the bank captured another amount) is
+	// refundable up to what the bank captured; order-service asks for that
+	// only after two people approved.
+	if in.Refundable() <= 0 || req.Amount.Amount > in.Refundable() {
 		why := "payment is not refundable"
-		if in.Status.IsPaid() {
+		if in.Refundable() > 0 {
 			why = "exceeds refundable amount"
 		}
 		r = failRefund(r, why)

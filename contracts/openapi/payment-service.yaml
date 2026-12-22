@@ -400,7 +400,9 @@ components:
         open yet (opening it is retried on the next create call). needs_review: the
         bank reported a payment whose amount differs from the locked amount, did not
         confirm the amount, or sent a receipt that already paid another order. It is
-        neither paid nor failed until a person resolves it (no event is emitted).
+        neither paid nor failed until people resolve it (no event is emitted): when the
+        bank confirmed what it captured, two admins at order-service may have that amount
+        refunded (RefundRequested), and it ends refunded with review_reason kept.
       enum: [created, redirected, succeeded, failed, expired, partially_refunded, refunded, needs_review]
     FailureReason:
       type: string
