@@ -25,6 +25,15 @@ scrape_configs:
     static_configs:
       - targets: ["rabbitmq:15692"]
 
+  # Per-queue depth (rabbitmq_detailed_queue_messages{queue}): the default
+  # endpoint only has totals. Feeds the Infra dashboard and QueueBacklog.
+  - job_name: rabbitmq-queues
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics]
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+
   - job_name: tempo
     static_configs:
       - targets: ["tempo:3200"]

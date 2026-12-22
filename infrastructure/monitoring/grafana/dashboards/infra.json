@@ -261,7 +261,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum(rabbitmq_queue_messages)",
+          "expr": "sum(rabbitmq_detailed_queue_messages)",
           "legendFormat": "total"
         }
       ]
@@ -303,7 +303,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum(rate(retries_total[5m]))",
+          "expr": "sum(rate(retries_total[5m])) or vector(0)",
           "legendFormat": "retries"
         }
       ]

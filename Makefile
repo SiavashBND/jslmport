@@ -104,9 +104,17 @@ build: ## Build all Go services
 images: ## Build all service images
 	$(COMPOSE) build
 
-demo: up migrate seed ## Bring everything up with seed data and print the URLs
+demo: up migrate seed ## Everything up with seed data, wait until ready, print where to click
+	@printf "waiting for the services"; for p in 8101 8102 8103 8104 8105 8106 8107; do \
+	  for i in $$(seq 1 60); do curl -fsS -o /dev/null http://localhost:$$p/readyz && break; printf "."; sleep 2; done; done; echo " ready"
 	@echo ""
-	@echo "  Gateway     http://localhost:8080   (TLS: https://localhost:8443)"
-	@echo "  Grafana     http://localhost:3000"
-	@echo "  RabbitMQ    http://localhost:15672"
-	@echo "  Prometheus  http://localhost:9090"
+	@echo "  Buyer app (demo)  http://localhost:8080/demo/   Iranian number → Afghan number → pay on the simulated bank page"
+	@echo "                    OTP code (dev):  curl -s 'http://localhost:8101/internal/v1/dev/sms/last?phone=%2B98912...'"
+	@echo "                    last 4 digits of the Afghan number pick the simulated supplier: 0004 slow, 0002 answer lost, 0008 all refuse"
+	@echo "  Admin panel       http://localhost:8000   superadmin / password in infrastructure/secrets/admin-bootstrap-password (2FA on first sign-in)"
+	@echo "  Grafana           http://localhost:3000   dashboards Platform → Order Funnel, Payments, Providers, Infra"
+	@echo "  Prometheus        http://localhost:9090/alerts"
+	@echo "  RabbitMQ          http://localhost:15672"
+	@echo "  Gateway           http://localhost:8080   (TLS: https://localhost:8443)"
+	@echo ""
+	@echo "  make e2e          the whole flow + the failure scenarios (about 2 minutes)"

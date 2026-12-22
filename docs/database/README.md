@@ -123,6 +123,11 @@ payment (`0003_refund_queue_and_reconciliation`):
 - ستون‌های تازه `refunds`: `requested_by` (`admin_api` | `order_event`)، `attempts`، `next_attempt_at`، `last_error` (صف ارسال به بانک).
 - `reconciliation_runs` و `reconciliation_mismatches` (فقط افزودنی): اختلاف پرداخت‌های ما با استعلام بانک.
 
+payment (`0004_mock_captured_amount`، `0005_refund_held_payments`، M1.10):
+- `mockgw.sessions.captured`: مبلغی که بانک آزمایشی واقعاً برداشته (برای شبیه‌سازی پرداخت ناهماهنگ).
+- پرداخت `needs_review` می‌تواند بازپرداخت شود، ولی **حداکثر به اندازه `paid_amount`** (قید `payment_intents_held_refund_chk`). مبلغ نامعلوم ← بازپرداخت صفر ([ADR-0016](../architecture/adr-0016-e2e-held-payment-observability.md)).
+- تطبیق‌های شبانه (بانک، تأمین‌کننده، سه‌طرفه) شب‌های ازدست‌رفته هفت روز گذشته را جبران می‌کنند؛ unique index اجرای `schedule` جلوی اجرای دوباره را می‌گیرد.
+
 ## provider (M1.6)
 
 | جدول | توضیح |

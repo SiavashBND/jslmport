@@ -21,6 +21,17 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.service }} outbox has more than 1000 unpublished events"
+      - alert: QueueBacklog
+        expr: sum by (queue) (rabbitmq_detailed_queue_messages{queue!~".*\\.(dlq|retry)"}) > 500
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.queue }}: more than 500 events waiting for 10 minutes (consumer slow or down)"
+      - alert: EventDeadLettered
+        expr: sum by (queue) (rabbitmq_detailed_queue_messages{queue=~".*\\.dlq"}) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.queue }}: an event failed every retry and waits in the dead-letter queue"
   - name: payments
     rules:
       # Share of closed payments that succeeded (CLAUDE.md §7 payment_success_ratio).

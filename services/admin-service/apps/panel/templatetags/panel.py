@@ -26,6 +26,8 @@ STATUS_FA = {
     "failed": "ناموفق",
     "succeeded": "موفق",
     "needs_review": "نیازمند بررسی",
+    "refunded": "بازپرداخت‌شده",
+    "partially_refunded": "بخشی بازپرداخت‌شده",
     "refund": "بازپرداخت",
     "release_hold": "آزادسازی سفارش نگه‌داشته",
     "fx_rate": "نرخ ارز",

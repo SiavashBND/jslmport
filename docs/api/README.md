@@ -285,6 +285,7 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
 | سرویس | مسیر | توضیح |
 |---|---|---|
 | order | `POST /internal/v1/orders/{id}/hold/release` و `/approve` و `/reject` | آزادسازی دونفره سفارش نگه‌داشته؛ `Idempotency-Key`؛ تأییدکننده ≠ درخواست‌کننده (403 `SAME_ADMIN_NOT_ALLOWED`)؛ سفارش نگه‌داشته‌نشده ← 422 `ORDER_NOT_HELD` |
+| order | `POST /internal/v1/orders/{id}/refund` و `/refund/approve` روی سفارش نگه‌داشته با `payment_needs_review` | بازگرداندن دونفره **مبلغی که بانک برداشته**؛ سفارش ← PaymentFailed؛ آزادسازی ساده ← 422 `HOLD_NEEDS_REFUND`؛ مبلغ برداشت‌شده نامعلوم ← 422 `PAID_AMOUNT_UNKNOWN`؛ payment-service در دسترس نیست ← 503 ([ADR-0016](../architecture/adr-0016-e2e-held-payment-observability.md)) |
 | order | `GET /internal/v1/approvals?status=&kind=&order_id=` | صف درخواست‌های دونفره |
 | order | `GET /internal/v1/orders-stats?since=` | اعداد داشبورد (بر اساس وضعیت، نگه‌داشته، گیرکرده، درخواست باز) |
 | order | `GET /internal/v1/orders?order_no=` | جستجو با شماره کامل یا کد کوتاه پیامک (`123`، `#123`) |

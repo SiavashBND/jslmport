@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/siavashbnd/jslmport/shared/go/nightly"
+
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/sony/gobreaker/v2"
@@ -264,8 +266,10 @@ func (s *Service) compare(ctx context.Context, r domain.Request) (kind, theirs s
 	return KindUnresolved, theirs, details, nil
 }
 
-// RunNightly reconciles the previous UTC day once a day, at hour:00 UTC.
-// Several replicas may run it: the database allows one nightly run per day.
+// RunNightly reconciles the previous UTC day once a day from hour:00 UTC,
+// and catches up nights missed while the service was down (up to
+// nightly.CatchUpDays). The unique scheduled-run index makes it safe on
+// many replicas.
 func (s *Service) RunNightly(ctx context.Context, hour int) {
 	// After a restart, report when the last run finished (not "never").
 	if runs, err := s.Repo.Runs(ctx, 20); err == nil {
@@ -276,28 +280,19 @@ func (s *Service) RunNightly(ctx context.Context, hour int) {
 			}
 		}
 	}
-	t := time.NewTicker(time.Minute)
-	defer t.Stop()
-	for {
-		now := s.now()
-		if now.Hour() >= hour {
-			day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-			run, err := s.Reconcile(ctx, day.AddDate(0, 0, -1), day, "schedule", "system")
-			switch {
-			case errors.Is(err, ErrDuplicate):
-			case err != nil:
-				s.Log.Error("nightly reconciliation", "error", err)
-			default:
-				s.Log.Info("nightly reconciliation finished", "run_id", run.ID, "checked", run.Checked,
-					"mismatches", run.Mismatches, "errors", run.Errors)
-			}
+	nightly.Run(ctx, s.now, hour, func(ctx context.Context, from, to time.Time) bool {
+		run, err := s.Reconcile(ctx, from, to, "schedule", "system")
+		switch {
+		case errors.Is(err, ErrDuplicate):
+			return true // already run (another replica, or before a restart)
+		case err != nil:
+			s.Log.Error("nightly reconciliation", "from", from, "error", err)
+			return false // tried again next minute
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
+		s.Log.Info("nightly reconciliation finished", "from", from, "run_id", run.ID, "checked", run.Checked,
+			"mismatches", run.Mismatches, "errors", run.Errors)
+		return true
+	})
 }
 
 func (s *Service) Runs(ctx context.Context, limit int) ([]RecoRun, error) {

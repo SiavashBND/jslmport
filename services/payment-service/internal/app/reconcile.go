@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/siavashbnd/jslmport/shared/go/nightly"
+
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
@@ -188,34 +190,27 @@ func (s *Service) compareWithBank(ctx context.Context, in domain.Intent) []Misma
 	return out
 }
 
-// RunNightly reconciles the previous UTC day once a day, from hour (UTC) on.
-// The unique scheduled-run index makes the job safe to run on many replicas.
+// RunNightly reconciles the previous UTC day once a day from hour:00 UTC,
+// and catches up nights missed while the service was down (up to
+// nightly.CatchUpDays). The unique scheduled-run index makes it safe on
+// many replicas.
 func (s *Service) RunNightly(ctx context.Context, hour int) {
 	if r, err := s.Repo.LastCompletedRun(ctx); err == nil && r != nil && r.FinishedAt != nil {
 		recoLastRun.Set(float64(r.FinishedAt.Unix()))
 	}
-	t := time.NewTicker(time.Minute)
-	defer t.Stop()
-	for {
-		now := s.now().UTC()
-		if now.Hour() >= hour {
-			day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-			run, err := s.ReconcileBank(ctx, day.AddDate(0, 0, -1), day, "schedule", "")
-			switch {
-			case errors.Is(err, ErrRunExists):
-			case err != nil:
-				s.Log.ErrorContext(ctx, "nightly bank reconciliation failed", "error", err)
-			default:
-				s.Log.InfoContext(ctx, "nightly bank reconciliation finished", "run_id", run.ID,
-					"checked", run.Checked, "mismatches", run.Mismatches)
-			}
+	nightly.Run(ctx, s.now, hour, func(ctx context.Context, from, to time.Time) bool {
+		run, err := s.ReconcileBank(ctx, from, to, "schedule", "")
+		switch {
+		case errors.Is(err, ErrRunExists):
+			return true // already run (another replica, or before a restart)
+		case err != nil:
+			s.Log.ErrorContext(ctx, "nightly bank reconciliation failed", "from", from, "error", err)
+			return false // tried again next minute
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
+		s.Log.InfoContext(ctx, "nightly bank reconciliation finished", "from", from, "run_id", run.ID,
+			"checked", run.Checked, "mismatches", run.Mismatches)
+		return true
+	})
 }
 
 func (s *Service) Runs(ctx context.Context, limit int) ([]RecoRun, error) {

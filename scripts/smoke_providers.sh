@@ -5,6 +5,11 @@
 # until the supplier's status says otherwise; a definitive failure is retried
 # only by an admin; a forged callback is refused; reconciliation runs; the
 # recipient number never appears unmasked in the logs. Run after `make seed`.
+#
+# It calls provider-engine directly with made-up order ids, so order-service
+# refuses the resulting supplier events (unknown order) and parks them in
+# order-service.events.dlq: alert EventDeadLettered fires. Expected here; the
+# saga is tested end to end by smoke_saga.sh and e2e_topup.sh instead.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 GW=${GW:-http://localhost:8080}
