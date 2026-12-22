@@ -5,8 +5,12 @@ ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY requirements.txt .
 RUN python -m venv /venv && /venv/bin/pip install -r requirements.txt
 COPY . .
-RUN DJANGO_SETTINGS_MODULE=config.settings.dev /venv/bin/python manage.py collectstatic --noinput \
-    --settings=config.settings.dev >/dev/null
+# Static files with the prod storage (hashed names + manifest). The secrets
+# here are random throwaway values that exist only during this step.
+RUN DJANGO_SECRET_KEY="$(/venv/bin/python -c 'import secrets;print(secrets.token_hex(32))')" \
+    FIELD_ENCRYPTION_KEY="$(/venv/bin/python -c 'import secrets;print(secrets.token_hex(32))')" \
+    SERVICE_CLIENT_SECRET=build-only \
+    /venv/bin/python manage.py collectstatic --noinput --settings=config.settings.prod >/dev/null
 
 FROM python:3.13-slim
 RUN groupadd --system app && useradd --system --gid app --no-create-home app

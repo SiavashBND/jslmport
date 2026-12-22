@@ -143,6 +143,30 @@ payment (`0003_refund_queue_and_reconciliation`):
 | `notifications` | یک ردیف برای هر پیام. `event_id` UNIQUE و `(order_id, template, channel)` UNIQUE (هر نوع پیام برای هر سفارش حداکثر یک بار). `status`: pending / sent / skipped / failed، به‌همراه `skip_reason`، `language`، `parts`، `attempts`، `last_error`، `send_after`، `next_attempt_at`. **شماره تلفن و متن پیام ذخیره نمی‌شود.** trigger `notifications_final`: حذف ممنوع، و فقط ردیف `pending` قابل تغییر است |
 | `processed_events` | الگوی مشترک |
 
+## orders — آزادسازی دونفره (migration `0004_hold_release`، M1.9)
+
+| تغییر | توضیح |
+|---|---|
+| `refund_approvals.kind` | `refund` یا `release_hold`. ایندکس یکتای «در انتظار» روی `(order_id, kind)`: برای هر سفارش از هر نوع فقط یک درخواست باز. همان CHECK درخواست‌کننده ≠ تصمیم‌گیرنده |
+
+## pricing — تغییر دستی دونفره (migration `0002_change_requests`، M1.9)
+
+| جدول | توضیح |
+|---|---|
+| `change_requests` | `kind` (fx_rate / pricing_rule)، `payload`، `result` (نرخ محاسبه‌شده، اختلاف با بن‌بست به واحد پایه)، `flagged`، `requested_by`، `reason`، `status`، `decided_by`، `decided_at`، `applied_id`. CHECK: درخواست‌کننده ≠ تصمیم‌گیرنده (بدون حساسیت به حروف)؛ فقط یک نرخ در انتظار؛ trigger `change_requests_final`: حذف ممنوع، ردیف تصمیم‌گرفته نهایی است |
+| `fx_rates` | اکنون فقط‌افزودنی (trigger) |
+
+## admin (Django، M1.9)
+
+| جدول | توضیح |
+|---|---|
+| `auth_user` | کارکنان (رمز با هش Django) |
+| `accounts_staffprofile` | نقش (CHECK روی پنج نقش)، راز TOTP رمزنگاری‌شده با AES-GCM، آخرین گام کد (ضد تکرار)، شمارنده خطا و `locked_until` |
+| `accounts_auditlog` | دفتر رویداد پنل: فرد، نقش، اقدام، هدف، قبل/بعد، نتیجه، IP، user agent، request id، `prev_hash`، `hash`. trigger: `UPDATE`، `DELETE` و `TRUNCATE` ممنوع |
+| `django_session` | نشست‌ها (۳۰ دقیقه بی‌فعالیت) |
+
+داده تجاری (سفارش، پرداخت، نرخ، کاربر) در این database نیست؛ پنل از API داخلی می‌خواند.
+
 ## قواعد
 
 - پول: `BIGINT` + ستون ارز؛ نرخ: `numeric(20,8)` ([ADR-0004](../architecture/adr-0004-money-model.md)).

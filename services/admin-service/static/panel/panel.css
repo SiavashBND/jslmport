@@ -28,3 +28,4 @@ button.danger{background:#fff;color:var(--bad);border-color:var(--bad)}button.gh
 .login{max-width:380px;margin:80px auto}.login input{width:100%}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:800px){.two{grid-template-columns:1fr}}
 .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:12px}
+.center{text-align:center}

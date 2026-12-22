@@ -278,6 +278,25 @@ curl localhost:8080/api/v1/orders/$ID/timeline -H "Authorization: Bearer $ACCESS
 | `GET /internal/v1/notifications?order_id=` یا `?user_id=` | scope `notifications:read` یا `admin` | فهرست پیامک‌ها، با وضعیت (`pending`/`sent`/`skipped`/`failed`)، دلیل رد، زبان و تعداد پیامک. **بدون شماره و متن**. `limit` بین ۱ و ۱۰۰ و cursor |
 | `GET /internal/v1/dev/sms?phone=` | `admin`، فقط با ارائه‌دهنده آزمایشی | صندوق پیامک‌های آزمایشی (برای دمو و smoke) |
 
+## مسیرهای تازه برای پنل (M1.9)
+
+همه با توکن سرویس پنل (scope `admin`)؛ اقدام‌ها `admin_id` در بدنه و `X-Admin-IP` در هدر دارند.
+
+| سرویس | مسیر | توضیح |
+|---|---|---|
+| order | `POST /internal/v1/orders/{id}/hold/release` و `/approve` و `/reject` | آزادسازی دونفره سفارش نگه‌داشته؛ `Idempotency-Key`؛ تأییدکننده ≠ درخواست‌کننده (403 `SAME_ADMIN_NOT_ALLOWED`)؛ سفارش نگه‌داشته‌نشده ← 422 `ORDER_NOT_HELD` |
+| order | `GET /internal/v1/approvals?status=&kind=&order_id=` | صف درخواست‌های دونفره |
+| order | `GET /internal/v1/orders-stats?since=` | اعداد داشبورد (بر اساس وضعیت، نگه‌داشته، گیرکرده، درخواست باز) |
+| order | `GET /internal/v1/orders?order_no=` | جستجو با شماره کامل یا کد کوتاه پیامک (`123`، `#123`) |
+| pricing | `POST/GET /internal/v1/pricing/changes`، `GET /{id}`، `POST /{id}/approve` و `/reject` | تغییر دستی نرخ یا قانون قیمت، دونفره. اختلاف بیش از ۲٪ با بن‌بست ← `flagged` و هشدار |
+| pricing | `POST /internal/v1/pricing/rates` و `/rules` | اکنون فقط `pricing:write` (seed و فید خودکار)؛ پنل از این راه نمی‌نویسد |
+| payment | `POST /internal/v1/payments/{id}/refund` | فقط `payments:refund` (order-service)؛ scope پنل رد می‌شود |
+| identity | `GET /internal/v1/users?phone=` و `/users/{id}` | فهرست و جزئیات کاربر برای پنل، فقط خواندنی، `no-store` |
+
+## پنل مدیریت (Django، پورت 8000)
+
+صفحه‌های HTML، نه API عمومی. `GET /healthz` برای سلامت. جدول نقش‌ها در [ADR-0015](../architecture/adr-0015-admin-panel.md).
+
 ## پورت‌ها (dev)
 
 | سرویس | پورت |

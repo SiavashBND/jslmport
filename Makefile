@@ -11,7 +11,7 @@ SPECTRAL     := npx -y @stoplight/spectral-cli@6
 
 .DEFAULT_GOAL := help
 
-.PHONY: help env certs up down restart ps logs migrate seed test cover test-int e2e smoke db-isolation lint lint-go lint-contracts gen build images demo clean
+.PHONY: help env certs up down restart ps logs migrate seed test cover test-int e2e smoke db-isolation lint lint-admin test-admin lint-go lint-contracts gen build images demo clean
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n",$$1,$$2}'
@@ -51,6 +51,7 @@ seed: ## Load seed data (operators, sample bundles, FX rates, default admin)
 
 test: ## Unit tests for all Go modules
 	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && GOWORK=off go test -race ./...) || exit 1; done
+	@$(MAKE) --no-print-directory test-admin
 
 cover: ## Unit tests with coverage report per module
 	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && GOWORK=off go test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | tail -1) || exit 1; done
@@ -71,12 +72,18 @@ smoke: ## Smoke tests against the running stack (Phase 0 acceptance + identity)
 	@scripts/smoke_providers.sh
 	@scripts/smoke_saga.sh
 	@scripts/smoke_notifications.sh
+	@scripts/smoke_admin.sh
 
 db-isolation: ## Verify no service user can connect to another service's database
 	@scripts/check_db_isolation.sh
 
-lint: lint-go lint-contracts ## golangci-lint + spectral (+ ruff once Django exists)
-	@if [ -d services/admin-service ]; then ruff check services/admin-service shared/python; fi
+lint: lint-go lint-contracts lint-admin ## golangci-lint + spectral + ruff
+
+lint-admin: ## ruff for the Django admin panel
+	@cd services/admin-service && ruff check . && ruff format --check .
+
+test-admin: ## Admin panel tests (pytest-django; Postgres when TEST_DATABASE_URL is set)
+	@cd services/admin-service && pytest
 
 lint-go:
 	@for m in $(GO_MODULES); do echo "== $$m"; (cd $$m && GOWORK=off golangci-lint run ./...) || exit 1; done
