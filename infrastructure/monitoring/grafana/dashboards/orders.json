@@ -62,7 +62,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(orders_total{status=\"Created\"}[$__range]))",
+          "expr": "round(sum(increase(orders_total{status=\"Created\"}[$__range])))",
           "legendFormat": "",
           "instant": true
         }
@@ -111,7 +111,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(orders_total{status=\"Paid\"}[$__range]))",
+          "expr": "round(sum(increase(orders_total{status=\"Paid\"}[$__range])))",
           "legendFormat": "",
           "instant": true
         }
@@ -160,7 +160,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(orders_total{status=\"Completed\"}[$__range]))",
+          "expr": "round(sum(increase(orders_total{status=\"Completed\"}[$__range])))",
           "legendFormat": "",
           "instant": true
         }
@@ -406,7 +406,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (status) (increase(orders_total[$__range]))",
+          "expr": "round(sum by (status) (increase(orders_total[$__range])))",
           "legendFormat": "{{status}}",
           "instant": true
         }

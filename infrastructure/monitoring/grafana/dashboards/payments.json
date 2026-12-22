@@ -123,7 +123,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(payments_total{result=\"needs_review\"}[$__range]))",
+          "expr": "round(sum(increase(payments_total{result=\"needs_review\"}[$__range])))",
           "legendFormat": "",
           "instant": true
         }

@@ -172,7 +172,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(provider_requests_total{result=\"unknown\"}[1h]))",
+          "expr": "round(sum(increase(provider_requests_total{result=\"unknown\"}[1h])))",
           "legendFormat": "",
           "instant": true
         }
