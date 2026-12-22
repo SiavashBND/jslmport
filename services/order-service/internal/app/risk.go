@@ -36,6 +36,7 @@ const (
 	CodeSameAdmin          = "SAME_ADMIN_NOT_ALLOWED"
 	CodeOrderNotHeld       = "ORDER_NOT_HELD"
 	CodePaidAmountUnknown  = "PAID_AMOUNT_UNKNOWN"
+	CodeHoldNeedsRefund    = "HOLD_NEEDS_REFUND"
 	CodeNoPendingApproval  = "NO_PENDING_REFUND_REQUEST"
 	CodeApprovalPending    = "REFUND_REQUEST_ALREADY_PENDING"
 	CodeAuditChainBroken   = "AUDIT_CHAIN_BROKEN"
@@ -613,6 +614,12 @@ func (s *Service) RequestHoldRelease(ctx context.Context, id uuid.UUID, a Admin,
 	}
 	if o.HeldReason == nil {
 		return RefundApproval{}, apperr.BusinessRule(CodeOrderNotHeld, "the order is not held")
+	}
+	if *o.HeldReason == HeldPaymentReview {
+		// Released, it could be cancelled with the buyer's money still at the
+		// bank: its only way out is the two-person refund.
+		return RefundApproval{}, apperr.BusinessRule(CodeHoldNeedsRefund,
+			"the bank holds money that does not match the price: request a refund instead of a release")
 	}
 	ra := RefundApproval{ID: uuid.Must(uuid.NewV7()), Kind: ApprovalReleaseHold, OrderID: id, RequestedBy: a.ID,
 		Reason: reason, Status: "pending", CreatedAt: s.now()}

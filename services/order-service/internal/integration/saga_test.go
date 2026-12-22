@@ -841,6 +841,9 @@ func TestHeldPaymentRefundTakesTwoPeople(t *testing.T) {
 	if r := e.call("POST", "/internal/v1/orders/"+id+"/cancel", e.admin(), map[string]any{"admin_id": "ops-1", "reason": "buyer asked"}); r.code != 409 {
 		t.Fatalf("cancel of a held order: %d %v", r.code, r.body)
 	}
+	if r := act(id+"/hold/release", "ops-1", "r0"); r.code != 422 || r.errCode() != app.CodeHoldNeedsRefund {
+		t.Fatalf("plain release of a held payment: %d %v", r.code, r.body)
+	}
 	if r := act(id+"/refund", "ops-1", "r1"); r.code != 202 || r.body["kind"] != "refund" {
 		t.Fatalf("request: %d %v", r.code, r.body)
 	}

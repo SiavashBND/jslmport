@@ -422,7 +422,7 @@ paths:
         '404': { $ref: './components/common.yaml#/components/responses/NotFound' }
         '409': { $ref: './components/common.yaml#/components/responses/Conflict' }
         '422':
-          description: ORDER_NOT_HELD.
+          description: ORDER_NOT_HELD, or HOLD_NEEDS_REFUND (held because the bank captured another amount; only a two-person refund resolves it).
           content: { application/json: { schema: { $ref: './components/common.yaml#/components/schemas/Error' } } }
   /internal/v1/orders/{id}/hold/release/approve:
     post:

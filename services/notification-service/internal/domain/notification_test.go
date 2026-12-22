@@ -61,6 +61,9 @@ func TestDecide(t *testing.T) {
 		{"refund completed", n(TplRefundCompleted, irr(12_500_000), &user), with("Refunded"), ""},
 		{"partial refund completed", n(TplRefundCompleted, irr(5_000_000), &user), with("Refunded"), ""},
 		{"refund completed, no amount", n(TplRefundCompleted, nil, &user), with("Refunded"), SkipAmountDiffers},
+		{"held payment refunded (PaymentFailed)", n(TplRefundCompleted, irr(12_400_000), &user), with("PaymentFailed"), ""},
+		{"held payment: no \"top-up failed\" text", n(TplRefundPending, irr(12_400_000), &user), with("PaymentFailed"), SkipSuperseded},
+		{"held payment refund above the price", n(TplRefundCompleted, irr(12_600_000), &user), with("PaymentFailed"), SkipAmountDiffers},
 		{"unknown template", n("welcome", nil, &user), with("Completed"), SkipSuperseded},
 	} {
 		if got := Decide(tc.n, tc.o); got != tc.want {

@@ -109,6 +109,20 @@ groups:
   # Saga (ADR-0013): order ↔ payment ↔ top-up. Every critical one needs a person.
   - name: saga
     rules:
+      # CLAUDE.md §7: stuck order (Paid / Processing / RefundPending past the
+      # stuck threshold, 10 minutes by default).
+      - alert: OrderStuck
+        expr: max(orders_attention{kind="stuck"}) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} order(s) stuck: paid, processing or refunding for more than 10 minutes"
+      - alert: OrderWaitingForSecondPerson
+        expr: max(orders_attention{kind="pending_approvals"}) > 0
+        for: 2h
+        labels: { severity: warning }
+        annotations:
+          summary: "A refund or release has waited more than 2 hours for a second person's approval"
       - alert: OrderHeldForReview
         expr: sum by (reason) (increase(order_held_total[15m])) > 0
         labels: { severity: critical }

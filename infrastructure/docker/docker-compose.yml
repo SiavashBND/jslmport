@@ -254,6 +254,10 @@ services:
       MOCK_GATEWAY_ENABLED: "true"
       MOCK_GATEWAY_PAGE_URL: http://localhost:8080/api/v1/payments/mock-gateway
       MOCK_GATEWAY_SECRET: ${MOCK_GATEWAY_SECRET:?}
+      # Dev: re-check a payment whose callback never came after 1 minute (the
+      # production default is 15 minutes), so `make e2e` can show it.
+      VERIFY_AFTER: ${PAYMENT_VERIFY_AFTER:-1m}
+      VERIFY_INTERVAL: ${PAYMENT_VERIFY_INTERVAL:-15s}
     ports: ["127.0.0.1:8105:8105"]
     depends_on:
       postgres: { condition: service_healthy }

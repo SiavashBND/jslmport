@@ -486,11 +486,35 @@ func (s *Service) ExpireUnpaid(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// RunExpiry sweeps every interval until ctx ends.
+// ordersAttention: what needs a person now, for dashboards and alerts
+// (same definitions as the panel's dashboard).
+var ordersAttention = promauto.NewGaugeVec(prometheus.GaugeOpts{
+	Name: "orders_attention",
+	Help: "Orders that need a person now: stuck (Paid/Processing/RefundPending past the stuck threshold), held, pending_approvals.",
+}, []string{"kind"})
+
+// refreshAttention updates the orders_attention gauge.
+func (s *Service) refreshAttention(ctx context.Context) {
+	now := s.now()
+	st, err := s.Repo.Stats(ctx, now.Add(-24*time.Hour), now.Add(-s.stuckAfter()))
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.ErrorContext(ctx, "attention gauge refresh failed", "error", err)
+		}
+		return
+	}
+	ordersAttention.WithLabelValues("stuck").Set(float64(st.Stuck))
+	ordersAttention.WithLabelValues("held").Set(float64(st.Held))
+	ordersAttention.WithLabelValues("pending_approvals").Set(float64(st.PendingApprovals))
+}
+
+// RunExpiry sweeps every interval until ctx ends (and refreshes the
+// orders_attention gauge).
 func (s *Service) RunExpiry(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
+		s.refreshAttention(ctx)
 		if n, err := s.ExpireUnpaid(ctx); err != nil && ctx.Err() == nil {
 			s.Log.ErrorContext(ctx, "expiry sweep failed", "error", err)
 		} else if n > 0 {

@@ -151,7 +151,10 @@ var stillTrue = map[Template][]string{
 	TplOrderCompleted:   {"Completed"},
 	TplOrderUnderReview: {"Processing"},
 	TplRefundPending:    {"RefundPending"},
-	TplRefundCompleted:  {"Refunded"},
+	// PaymentFailed: a payment held because the bank captured another amount,
+	// sent back after two people approved (M1.10). "Will be refunded because
+	// the top-up failed" (refund_pending) is not true there and stays skipped.
+	TplRefundCompleted: {"Refunded", "PaymentFailed"},
 }
 
 // Decide says whether n should be sent now, given the order as it is now.
