@@ -74,6 +74,7 @@ var (
 var expectedProducer = map[string]string{
 	"PaymentSucceeded":         "payment-service",
 	"PaymentFailed":            "payment-service",
+	"PaymentHeldForReview":     "payment-service",
 	"RefundCompleted":          "payment-service",
 	"SupplierOrderCreated":     "provider-engine",
 	"SupplierOrderUnderReview": "provider-engine",
@@ -126,6 +127,8 @@ func (s *Service) HandleEvent(ctx context.Context, env events.Envelope) error {
 		outcome, err = s.onPaymentSucceeded(ctx, *o, p)
 	case "PaymentFailed":
 		outcome, err = s.onPaymentFailed(ctx, *o, p)
+	case "PaymentHeldForReview":
+		outcome, err = s.onPaymentHeld(ctx, *o, p)
 	case "SupplierOrderCreated":
 		outcome = "ignored" // the dispatcher links the supplier order itself
 	case "SupplierOrderUnderReview":
@@ -158,6 +161,8 @@ type sagaPayload struct {
 	FaceValue        *money.Money       `json:"face_value"`
 	Error            *SupplierErrorInfo `json:"error"`
 	RefundRef        string             `json:"refund_ref"`
+	ReviewReason     string             `json:"review_reason"`
+	PaidAmount       *money.Money       `json:"paid_amount"`
 }
 
 // ---- payment --------------------------------------------------------------------
@@ -202,6 +207,22 @@ func (s *Service) onPaymentSucceeded(ctx context.Context, o domain.Order, p saga
 	default:
 		return "duplicate", nil // already paid and moving on
 	}
+}
+
+// onPaymentHeld holds the order at once when payment-service held its
+// payment (the bank's amount does not match the price): never paid, never
+// topped up; people decide (two-person refund of what the bank captured).
+func (s *Service) onPaymentHeld(ctx context.Context, o domain.Order, p sagaPayload) (string, error) {
+	if p.PaymentID == nil || (o.PaymentID != nil && *o.PaymentID != *p.PaymentID) {
+		s.Log.ErrorContext(ctx, "PaymentHeldForReview for another payment of this order", "payment_id", p.PaymentID)
+		return "", fmt.Errorf("%w: held payment is not this order's", ErrForeignEvent)
+	}
+	if o.Status != domain.StatusAwaitingPayment {
+		sagaCritical.WithLabelValues("payment_held_after_close").Inc()
+	}
+	return "held", s.hold(ctx, o.ID, HeldPaymentReview, map[string]any{
+		"payment_id": p.PaymentID, "review_reason": p.ReviewReason, "paid_amount": p.PaidAmount,
+		"locked": o.PayAmount, "status": o.Status})
 }
 
 func (s *Service) onPaymentFailed(ctx context.Context, o domain.Order, p sagaPayload) (string, error) {

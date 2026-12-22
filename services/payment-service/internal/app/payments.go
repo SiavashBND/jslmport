@@ -384,7 +384,7 @@ func (s *Service) settle(ctx context.Context, gw Gateway, in domain.Intent) (dom
 func (s *Service) hold(ctx context.Context, in domain.Intent, reason domain.ReviewReason, res VerifyRes, paid *int64) (domain.Intent, error) {
 	out, err := s.close(ctx, in, func(n *domain.Intent) error {
 		return n.Hold(reason, res.Reference, paid, res.Message, s.now())
-	}, false)
+	}, true)
 	if err != nil {
 		return out, err
 	}
@@ -425,7 +425,7 @@ func (s *Service) close(ctx context.Context, in domain.Intent, change func(*doma
 			orig.Status, orig.Version, orig.GatewayReference, orig.VerifiedAt = domain.StatusRedirected, prev, nil, nil
 			return s.close(ctx, orig, func(n *domain.Intent) error {
 				return n.Hold(domain.ReviewReferenceReused, "", nil, "gateway reference already used by another payment", s.now())
-			}, false)
+			}, true)
 		}
 		if errors.Is(err, ErrVersionConflict) {
 			cur, gerr := s.Repo.GetIntent(ctx, in.ID)
@@ -461,6 +461,16 @@ func (s *Service) outcomeEvent(ctx context.Context, in domain.Intent) (Event, er
 			p["gateway_message"] = *in.GatewayMessage
 		}
 		return s.event(ctx, in, "PaymentFailed", p)
+	case domain.StatusNeedsReview:
+		// Never "paid": order-service only holds the order for people.
+		var paid *money.Money
+		if in.PaidAmount != nil {
+			paid = &money.Money{Amount: *in.PaidAmount, Currency: in.Amount.Currency}
+		}
+		return s.event(ctx, in, "PaymentHeldForReview", map[string]any{
+			"payment_id": in.ID, "order_id": in.OrderID, "user_id": in.UserID, "amount": in.Amount,
+			"gateway": in.Gateway, "review_reason": *in.ReviewReason, "paid_amount": paid,
+		})
 	}
 	return Event{}, fmt.Errorf("no outcome event for status %s", in.Status)
 }

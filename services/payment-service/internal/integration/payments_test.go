@@ -537,7 +537,7 @@ func TestPayFailsOrIsNotTrusted(t *testing.T) {
 	}
 	res := e.act(redirect2, "pay")
 	e.do("GET", res.hdr.Get("Location"), "", nil)
-	if p := e.payment(id2); p["status"] != "needs_review" || p["review_reason"] != "amount_mismatch" || len(e.events(id2)) != 0 {
+	if p := e.payment(id2); p["status"] != "needs_review" || p["review_reason"] != "amount_mismatch" || !onlyHeld(e.events(id2)) {
 		t.Fatalf("amount mismatch: %v", p)
 	}
 
@@ -785,8 +785,8 @@ func TestAttackAmountTampered(t *testing.T) {
 	if p["status"] != "needs_review" || p["review_reason"] != "amount_mismatch" || paid == nil || paid["amount"] != float64(payAmount-100000) {
 		t.Fatalf("payment: %v", p)
 	}
-	if evs := e.events(id); len(evs) != 0 {
-		t.Fatalf("a held payment must not emit events: %+v", evs)
+	if evs := e.events(id); !onlyHeld(evs) {
+		t.Fatalf("a held payment emits only PaymentHeldForReview: %+v", evs)
 	}
 	// Not refundable, not re-verified, not changed by a repeated callback.
 	r := e.json("POST", "/internal/v1/payments/"+id+"/refund", e.token("admin", auth.TypeService, "payments:refund"),
@@ -799,7 +799,7 @@ func TestAttackAmountTampered(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = e.do("GET", callback, "", nil)
-	if p := e.payment(id); p["status"] != "needs_review" || len(e.events(id)) != 0 {
+	if p := e.payment(id); p["status"] != "needs_review" || !onlyHeld(e.events(id)) {
 		t.Fatalf("held payment changed: %v", p)
 	}
 }
@@ -823,7 +823,7 @@ func TestAttackReceiptReplayedForAnotherOrder(t *testing.T) {
 	if p := e.payment(idB); p["status"] != "needs_review" || p["review_reason"] != "reference_reused" || p["gateway_reference"] != nil {
 		t.Fatalf("B: %v", p)
 	}
-	if len(e.events(idB)) != 0 || e.payment(idA)["status"] != "succeeded" || len(e.events(idA)) != 1 {
+	if !onlyHeld(e.events(idB)) || e.payment(idA)["status"] != "succeeded" || len(e.events(idA)) != 1 {
 		t.Fatal("A or B events changed")
 	}
 }
@@ -886,4 +886,10 @@ func TestAttackConcurrentIntentsForOneOrder(t *testing.T) {
 	if r := e.json("POST", "/internal/v1/payments/intents", e.svcTok, body, key("c-other")); r.code != 409 {
 		t.Fatalf("other amount for the same order: %d %v", r.code, r.body)
 	}
+}
+
+// onlyHeld: a held payment emits exactly one event, PaymentHeldForReview,
+// and never PaymentSucceeded or PaymentFailed.
+func onlyHeld(evs []event) bool {
+	return len(evs) == 1 && evs[0].Type == "PaymentHeldForReview"
 }

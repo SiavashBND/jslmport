@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.platform.local/events/payment_held_for_review.v1.json",
+  "title": "PaymentHeldForReview v1",
+  "description": "Producer: payment-service. Routing key: payment.payment_held_for_review. The bank reported the payment in a way that does not match the locked price (another amount, no confirmed amount, or a receipt that already paid another order). The payment is neither paid nor failed; the order is held for people to decide (M1.10). Consumers must never treat it as paid.",
+  "x-routing-key": "payment.payment_held_for_review",
+  "x-producer": "payment-service",
+  "x-consumers": [
+    "order"
+  ],
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "PaymentHeldForReview"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "payment-service"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "payment_id",
+        "order_id",
+        "user_id",
+        "amount",
+        "gateway",
+        "review_reason",
+        "paid_amount"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "payment_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "order_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "user_id": {
+          "$ref": "common.json#/$defs/uuid"
+        },
+        "amount": {
+          "description": "The locked price the payment was opened for.",
+          "$ref": "common.json#/$defs/money"
+        },
+        "gateway": {
+          "type": "string"
+        },
+        "review_reason": {
+          "type": "string",
+          "enum": [
+            "amount_mismatch",
+            "amount_not_confirmed",
+            "reference_reused"
+          ]
+        },
+        "paid_amount": {
+          "description": "What the bank reported as captured; null when it did not confirm an amount.",
+          "oneOf": [
+            {
+              "$ref": "common.json#/$defs/money"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

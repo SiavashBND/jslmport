@@ -18,6 +18,7 @@ transactional outbox. Consumers must be idempotent (`processed_events`).
 | `OrderCreated` | order-service | `order.order_created` | — (future reporting) | [`order_created.v1.json`](order_created.v1.json) |
 | `PaymentSucceeded` | payment-service | `payment.payment_succeeded` | order, notification | [`payment_succeeded.v1.json`](payment_succeeded.v1.json) |
 | `PaymentFailed` | payment-service | `payment.payment_failed` | order, notification | [`payment_failed.v1.json`](payment_failed.v1.json) |
+| `PaymentHeldForReview` | payment-service | `payment.payment_held_for_review` | order | [`payment_held_for_review.v1.json`](payment_held_for_review.v1.json) |
 | `OrderProcessing` | order-service | `order.order_processing` | — (پیامک «پرداخت موفق» همین را می‌گوید) | [`order_processing.v1.json`](order_processing.v1.json) |
 | `SupplierOrderCreated` | provider-engine | `provider.supplier_order_created` | order | [`supplier_order_created.v1.json`](supplier_order_created.v1.json) |
 | `SupplierOrderSucceeded` | provider-engine | `provider.supplier_order_succeeded` | order | [`supplier_order_succeeded.v1.json`](supplier_order_succeeded.v1.json) |

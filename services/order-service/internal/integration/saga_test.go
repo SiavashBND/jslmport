@@ -824,12 +824,18 @@ func TestHeldPaymentRefundTakesTwoPeople(t *testing.T) {
 	}
 	setIntent(id, map[string]any{"status": "needs_review", "review_reason": "amount_mismatch",
 		"paid_amount": map[string]any{"amount": captured, "currency": "IRR"}})
-	e.clock.Store(int64(31 * time.Minute))
-	if _, err := e.svc.ExpireUnpaid(context.Background()); err != nil {
-		t.Fatal(err)
+	// payment-service tells us at once (PaymentHeldForReview): held, not paid.
+	held := e.event("payment-service", "PaymentHeldForReview", map[string]any{"order_id": id, "payment_id": payment,
+		"user_id": user.String(), "amount": map[string]any{"amount": payAmount, "currency": "IRR"}, "gateway": "mock",
+		"review_reason": "amount_mismatch", "paid_amount": map[string]any{"amount": captured, "currency": "IRR"}})
+	e.mustDeliver(held)
+	if o := e.get(id); review(o)["held_reason"] != "payment_needs_review" || o["status"] != "AwaitingPayment" {
+		t.Fatalf("not held: %v", o)
 	}
-	if review(e.get(id))["held_reason"] != "payment_needs_review" {
-		t.Fatalf("not held: %v", e.get(id))
+	// From another producer, or for another payment: dead-lettered, no effect.
+	forged := e.event("provider-engine", "PaymentHeldForReview", map[string]any{"order_id": id, "payment_id": payment})
+	if _, err := e.deliver(forged); err == nil {
+		t.Fatal("PaymentHeldForReview from provider-engine accepted")
 	}
 	// Held: no cancel, no release-and-forget top-up, one requester.
 	if r := e.call("POST", "/internal/v1/orders/"+id+"/cancel", e.admin(), map[string]any{"admin_id": "ops-1", "reason": "buyer asked"}); r.code != 409 {

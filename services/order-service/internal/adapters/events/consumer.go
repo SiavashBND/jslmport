@@ -19,6 +19,7 @@ var Queue = rabbitmq.QueueSpec{
 	RoutingKeys: []string{
 		events.RoutingKey("payment", "PaymentSucceeded"),
 		events.RoutingKey("payment", "PaymentFailed"),
+		events.RoutingKey("payment", "PaymentHeldForReview"),
 		events.RoutingKey("payment", "RefundCompleted"),
 		events.RoutingKey("provider", "SupplierOrderCreated"),
 		events.RoutingKey("provider", "SupplierOrderUnderReview"),
