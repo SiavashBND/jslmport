@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% load panel %}{% block title %}سفارش‌ها{% endblock %}
+{% block content %}<h1>سفارش‌ها</h1>
+<form class="filters" method="get">
+ <div><label>شماره سفارش یا کد پیامک</label><input name="q" value="{{ q.q }}" placeholder="ORD-… یا ‎#123" maxlength="40"></div>
+ <div><label>وضعیت</label><select name="status"><option value="">همه</option>{% for s in statuses %}<option value="{{ s }}" {% if q.status == s %}selected{% endif %}>{{ s|fa_status }}</option>{% endfor %}</select></div>
+ <div><label><input type="checkbox" name="stuck" value="1" {% if q.stuck == "1" %}checked{% endif %}> گیرکرده</label>
+ <label><input type="checkbox" name="held" value="1" {% if q.held == "1" %}checked{% endif %}> نگه‌داشته</label></div>
+ <button type="submit">جستجو</button>
+</form>
+<table><tr><th>شماره</th><th>وضعیت</th><th>محصول</th><th>گیرنده</th><th>مبلغ</th><th>زمان</th></tr>
+{% for o in items %}<tr>
+ <td><a class="ltr" href="{% url 'order_detail' o.id %}">{{ o.order_no }}</a></td>
+ <td>{{ o.status|fa_status }}{% if o.under_review %} <span class="pill warn">بررسی</span>{% endif %}</td>
+ <td>{{ o.product_snapshot.name_fa }}</td><td class="ltr">{{ o.recipient_display }}</td>
+ <td>{{ o.pay_amount|money }}</td><td>{{ o.created_at|localtime_str }}</td></tr>
+{% empty %}<tr><td colspan="6" class="muted">سفارشی پیدا نشد.</td></tr>{% endfor %}
+</table>
+{% if next_cursor %}<p><a href="?{% if q.status %}status={{ q.status }}&{% endif %}{% if q.stuck %}stuck=1&{% endif %}{% if q.held %}held=1&{% endif %}cursor={{ next_cursor|urlencode }}">صفحه بعد ←</a></p>{% endif %}
+{% endblock %}

@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% load panel %}{% block title %}دفتر رویدادها{% endblock %}
+{% block content %}<h1>دفتر رویدادهای پنل</h1>
+<p class="muted">فقط‌افزودنی و زنجیره‌ای: هر سطر هش سطر قبل را دارد و پایگاه‌داده ویرایش و حذف را رد می‌کند.</p>
+<p><a href="?verify=1">بررسی سلامت زنجیره</a></p>
+{% if chain %}<div class="msg {% if chain.ok %}success{% else %}error{% endif %}">پنل: {{ chain.checked }} سطر — {% if chain.ok %}زنجیره سالم است{% else %}زنجیره در سطر {{ chain.broken_at }} شکسته است{% endif %}</div>{% endif %}
+{% if service_chain %}<div class="msg {% if service_chain.ok %}success{% else %}error{% endif %}">سرویس سفارش: {{ service_chain.entries }} سطر — {% if service_chain.ok %}سالم{% else %}شکسته در {{ service_chain.broken_at }}{% endif %}</div>{% endif %}
+<table><tr><th>#</th><th>زمان</th><th>فرد</th><th>نقش</th><th>اقدام</th><th>هدف</th><th>نتیجه</th><th>IP</th></tr>
+{% for e in entries %}<tr><td>{{ e.id }}</td><td>{{ e.at|localtime_str }}</td><td>{{ e.actor }}</td><td>{{ e.role }}</td><td class="ltr">{{ e.action }}</td><td class="ltr">{{ e.target_type }} {{ e.target_id }}</td>
+<td>{% if e.outcome == "ok" %}<span class="pill ok">ok</span>{% else %}<span class="pill bad">{{ e.outcome }}</span>{% endif %}</td><td class="ltr">{{ e.ip }}</td></tr>{% endfor %}</table>{% endblock %}

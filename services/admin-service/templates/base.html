@@ -1,0 +1,31 @@
+{% load static %}<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}پنل مدیریت{% endblock %} · پنل مدیریت</title>
+<link rel="stylesheet" href="{% static 'panel/panel.css' %}"></head>
+<body>
+{% if staff_role %}
+<header>
+  <span class="brand">پنل مدیریت شارژ</span>
+  <nav>
+    <a href="{% url 'dashboard' %}">داشبورد</a>
+    <a href="{% url 'orders' %}">سفارش‌ها</a>
+    {% if can.approvals_view %}<a href="{% url 'approvals' %}">تأییدهای دونفره</a>{% endif %}
+    {% if can.payments_view %}<a href="{% url 'payments' %}">پرداخت‌ها</a>{% endif %}
+    {% if can.pricing_view %}<a href="{% url 'pricing' %}">نرخ و قیمت</a>{% endif %}
+    {% if can.catalog_view %}<a href="{% url 'catalog' %}">کاتالوگ</a>{% endif %}
+    {% if can.providers_view %}<a href="{% url 'providers' %}">تأمین‌کننده‌ها</a>{% endif %}
+    {% if can.risk_view %}<a href="{% url 'risk' %}">ریسک و مسدودی</a>{% endif %}
+    <a href="{% url 'users' %}">کاربران</a>
+    {% if can.audit_view %}<a href="{% url 'audit' %}">دفتر رویدادها</a>{% endif %}
+    {% if can.people_manage %}<a href="{% url 'people' %}">افراد و نقش‌ها</a>{% endif %}
+  </nav>
+  <span class="who">{{ request.user.username }} · {{ staff_role_name }}</span>
+  <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="ghost" type="submit">خروج</button></form>
+</header>
+{% endif %}
+<main>
+{% for m in messages %}<div class="msg {{ m.tags }}">{{ m }}</div>{% endfor %}
+{% block content %}{% endblock %}
+</main>
+</body></html>

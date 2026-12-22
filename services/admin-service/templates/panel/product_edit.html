@@ -1,0 +1,3 @@
+{% extends "base.html" %}{% block title %}ویرایش بسته{% endblock %}
+{% block content %}<h1>ویرایش <span class="ltr">{{ product.code }}</span></h1>
+<form method="post" class="card">{% csrf_token %}{{ form.as_div }}<p><button type="submit">ذخیره</button></p></form>{% endblock %}

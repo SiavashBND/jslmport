@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% block title %}فرم ناقص{% endblock %}
+{% block content %}<h1>فرم کامل نیست</h1><div class="card">{{ form.as_div }}</div><p><a href="{% url 'pricing' %}">بازگشت</a></p>{% endblock %}

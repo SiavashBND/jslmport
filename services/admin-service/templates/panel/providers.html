@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block title %}تأمین‌کننده‌ها{% endblock %}
+{% block content %}<h1>وضعیت تأمین‌کننده‌ها</h1>
+<table><tr><th>کد</th><th>سلامت</th><th>مدار</th><th>نرخ موفقیت ۱۰ دقیقه</th><th>آخرین خطا</th></tr>
+{% for h in items %}<tr><td class="ltr">{{ h.provider_code }}</td><td>{% if h.healthy %}<span class="pill ok">سالم</span>{% else %}<span class="pill bad">مشکل</span>{% endif %}</td><td>{{ h.circuit_state }}</td><td>{{ h.success_ratio_10m|default:"—" }}</td><td class="ltr">{{ h.last_error|default:"" }}</td></tr>
+{% empty %}<tr><td colspan="5" class="muted">داده‌ای نیست.</td></tr>{% endfor %}</table>{% endblock %}

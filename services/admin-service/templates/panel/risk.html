@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% load panel %}{% block title %}ریسک{% endblock %}
+{% block content %}<h1>ریسک و فهرست مسدودی</h1>
+{% if form %}<form method="post" action="{% url 'risk_block' %}" class="card">{% csrf_token %}<h2>مسدود یا رفع مسدودی</h2>{{ form.as_div }}
+<p><button type="submit">مسدود کن</button> <button type="submit" name="unblock" value="on" class="ghost">رفع مسدودی</button></p></form>{% endif %}
+<h2>تاریخچه مسدودی</h2>
+<table><tr><th>زمان</th><th>نوع</th><th>مقدار</th><th>اقدام</th><th>دلیل</th><th>فرد</th><th>انقضا</th></tr>
+{% for b in blocks %}<tr><td>{{ b.created_at|localtime_str }}</td><td>{{ b.kind }}</td><td class="ltr">{{ b.value }}</td><td>{{ b.action }}</td><td>{{ b.reason }}</td><td>{{ b.actor_id }}</td><td>{{ b.expires_at|localtime_str }}</td></tr>{% endfor %}</table>
+<h2>رویدادهای مشکوک (۲۴ ساعت)</h2>
+<table><tr><th>زمان</th><th>قانون</th><th>گیرنده</th><th>سفارش</th></tr>
+{% for e in events %}<tr><td>{{ e.created_at|localtime_str }}</td><td class="ltr">{{ e.rule }}</td><td class="ltr">{{ e.recipient_msisdn }}</td><td>{% if e.order_id %}<a href="{% url 'order_detail' e.order_id %}">سفارش</a>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="4" class="muted">رویدادی نیست.</td></tr>{% endfor %}</table>{% endblock %}

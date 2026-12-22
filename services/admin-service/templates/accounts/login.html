@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}ورود{% endblock %}
+{% block content %}<div class="card login"><h1>ورود به پنل</h1>
+{% if error %}<div class="msg error">{{ error }}</div>{% endif %}
+<form method="post" action="{% url 'login' %}">{% csrf_token %}
+<input type="hidden" name="next" value="{{ next }}">
+<label for="u">نام کاربری</label><input id="u" name="username" autocomplete="username" required maxlength="150">
+<label for="p">رمز</label><input id="p" name="password" type="password" autocomplete="current-password" required>
+<p><button type="submit">ادامه</button></p>
+<p class="muted">پس از رمز، کد ۶ رقمی برنامه احراز هویت خواسته می‌شود.</p>
+</form></div>{% endblock %}

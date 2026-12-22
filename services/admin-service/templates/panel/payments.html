@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% load panel %}{% block title %}پرداخت‌ها{% endblock %}
+{% block content %}<h1>پرداخت‌ها</h1>
+<form class="filters" method="get"><div><label>بازه (روز)</label><input name="days" type="number" min="1" max="31" value="{{ days }}"></div><button type="submit">نمایش</button></form>
+<table><tr><th>زمان</th><th>وضعیت</th><th>مبلغ</th><th>پرداخت‌شده</th><th>بازپرداخت</th><th>درگاه</th><th>سفارش</th></tr>
+{% for p in items %}<tr><td>{{ p.created_at|localtime_str }}</td><td>{{ p.status|fa_status }}{% if p.review_reason %} <span class="pill bad ltr">{{ p.review_reason }}</span>{% endif %}</td>
+<td>{{ p.amount|money }}</td><td>{{ p.paid_amount|money }}</td><td>{{ p.refunded_amount|money }}</td><td class="ltr">{{ p.gateway }}</td>
+<td><a href="{% url 'order_detail' p.order_id %}">سفارش</a></td></tr>
+{% empty %}<tr><td colspan="7" class="muted">پرداختی در این بازه نیست.</td></tr>{% endfor %}</table>
+{% if next_cursor %}<p><a href="?days={{ days }}&cursor={{ next_cursor|urlencode }}">صفحه بعد ←</a></p>{% endif %}
+{% endblock %}

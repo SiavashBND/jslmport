@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% load panel %}{% block title %}تأییدهای دونفره{% endblock %}
+{% block content %}<h1>درخواست‌های منتظر نفر دوم</h1>
+<p class="muted">تأییدکننده نباید همان درخواست‌کننده باشد؛ سرویس‌ها این را هم در کد و هم در پایگاه‌داده کنترل می‌کنند.</p>
+<h2>سفارش‌ها (بازپرداخت و آزادسازی)</h2>
+<table><tr><th>نوع</th><th>سفارش</th><th>درخواست‌کننده</th><th>دلیل</th><th>زمان</th></tr>
+{% for a in order_reqs %}<tr><td>{{ a.kind|fa_status }}</td><td><a href="{% url 'order_detail' a.order_id %}">مشاهده و تصمیم</a></td><td>{{ a.requested_by }}</td><td>{{ a.reason }}</td><td>{{ a.created_at|localtime_str }}</td></tr>
+{% empty %}<tr><td colspan="5" class="muted">درخواستی در انتظار نیست.</td></tr>{% endfor %}</table>
+{% if pricing_reqs %}<h2>نرخ ارز و قوانین قیمت</h2>
+<table><tr><th>نوع</th><th>درخواست‌کننده</th><th>دلیل</th><th>هشدار</th><th></th></tr>
+{% for c in pricing_reqs %}<tr><td>{{ c.kind|fa_status }}</td><td>{{ c.requested_by }}</td><td>{{ c.reason }}</td><td>{% if c.flagged %}<span class="pill bad">اختلاف منابع</span>{% endif %}</td><td><a href="{% url 'pricing' %}#c-{{ c.id }}">بررسی</a></td></tr>{% endfor %}</table>{% endif %}
+{% endblock %}

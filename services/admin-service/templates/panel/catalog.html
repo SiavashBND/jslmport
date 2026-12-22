@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% load panel %}{% block title %}کاتالوگ{% endblock %}
+{% block content %}<h1>اپراتورها و بسته‌ها</h1>
+<table><tr><th>کد</th><th>نام</th><th>پیش‌شماره‌ها</th><th>فعال</th></tr>
+{% for o in operators %}<tr><td class="ltr"><a href="?operator={{ o.code }}">{{ o.code }}</a></td><td>{{ o.name }}</td><td class="ltr">{{ o.msisdn_prefixes|join:", " }}</td><td>{{ o.active|yesno:"بله,خیر" }}</td></tr>{% endfor %}</table>
+<h2>بسته‌های منتشرشده</h2>
+<table><tr><th>کد</th><th>نام فارسی</th><th>نام انگلیسی (پیامک)</th><th>ارزش</th><th></th></tr>
+{% for p in products %}<tr><td class="ltr">{{ p.code }}</td><td>{{ p.name_fa }}</td><td class="ltr">{{ p.name_en }}</td><td>{{ p.face_value|money }}</td>
+<td>{% if can.catalog_edit %}<a href="{% url 'product_edit' p.id %}">ویرایش</a>{% endif %}</td></tr>{% endfor %}</table>
+{% endblock %}

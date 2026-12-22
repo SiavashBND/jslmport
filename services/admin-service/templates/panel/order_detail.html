@@ -1,0 +1,50 @@
+{% extends "base.html" %}{% load panel %}{% block title %}سفارش {{ order.order_no }}{% endblock %}
+{% block content %}<h1>سفارش <span class="ltr">{{ order.order_no }}</span> — {{ order.status|fa_status }}
+{% if order.under_review %}<span class="pill warn">زیر بررسی</span>{% endif %}</h1>
+<div class="two">
+<div class="card">
+ <div>محصول: {{ order.product_snapshot.name_fa }} <span class="muted ltr">{{ order.product_snapshot.name_en }}</span></div>
+ <div>گیرنده: <span class="ltr">{{ order.recipient_display }}</span></div>
+ <div>مبلغ قفل‌شده: {{ order.pay_amount|money }} · نرخ: <span class="ltr">{{ order.price_snapshot.fx_rate }}</span></div>
+ <div>ثبت: {{ order.created_at|localtime_str }} · آخرین تغییر: {{ order.updated_at|localtime_str }}</div>
+ <div class="muted">correlation: <span class="ltr">{{ order.correlation_id }}</span></div>
+ {% if order.failure_reason %}<div>علت شکست: <span class="ltr">{{ order.failure_reason }}</span></div>{% endif %}
+</div>
+<div class="card">
+ <div><b>وضعیت بررسی</b></div>
+ <div>نگه‌داشته: {% if order.review.held_reason %}<span class="pill bad ltr">{{ order.review.held_reason }}</span> از {{ order.review.held_at|localtime_str }}{% else %}خیر{% endif %}</div>
+ <div>نتیجه شارژ: {% if order.review.supplier_review %}<span class="pill warn">{{ order.review.supplier_review }}</span> — هیچ شارژ یا بازپرداخت دوباره‌ای تا قطعی شدن نتیجه انجام نمی‌شود{% else %}قطعی{% endif %}</div>
+ <div>تلاش‌های ارسال: {{ order.review.dispatch_attempts }} · ارسال دوباره دستی: {{ order.review.retry_count }}</div>
+ {% if payment %}<div>پرداخت: {{ payment.status|fa_status }} · {{ payment.amount|money }}{% if payment.paid_amount %} · پرداخت‌شده: {{ payment.paid_amount|money }}{% endif %}{% if payment.review_reason %} <span class="pill bad">{{ payment.review_reason }}</span>{% endif %}</div>{% endif %}
+</div></div>
+
+{% if actions %}<h2>اقدام‌ها</h2><div class="card">
+<p class="muted">بازپرداخت و آزادسازی سفارش نگه‌داشته دونفره است: یک نفر درخواست می‌دهد و نفر دیگری (مالی) تأیید می‌کند. دلیل در دفتر رویدادها ثبت می‌شود.</p>
+{% for a in actions %}
+<form method="post" action="{% url 'order_action' order.id a.action %}" class="card">{% csrf_token %}
+ {{ form.idempotency_key }}
+ <label>دلیل ({{ a.label }})</label><textarea name="reason" rows="2" minlength="3" maxlength="500" required></textarea>
+ <button type="submit" {% if a.danger %}class="danger"{% endif %}>{{ a.label }}</button>
+</form>{% endfor %}</div>{% endif %}
+
+{% if approvals %}<h2>درخواست‌های دونفره</h2>
+<table><tr><th>نوع</th><th>درخواست‌کننده</th><th>دلیل</th><th>وضعیت</th><th>تصمیم‌گیرنده</th><th>زمان</th></tr>
+{% for a in approvals %}<tr><td>{{ a.kind|fa_status }}</td><td>{{ a.requested_by }}</td><td>{{ a.reason }}</td><td>{{ a.status|fa_status }}</td><td>{{ a.decided_by|default:"—" }}</td><td>{{ a.created_at|localtime_str }}</td></tr>{% endfor %}
+</table>{% endif %}
+
+<h2>مسیر سفارش</h2>
+<table><tr><th>زمان</th><th>از</th><th>به</th><th>عامل</th><th>دلیل</th></tr>
+{% for e in timeline.entries %}<tr><td>{{ e.created_at|localtime_str }}</td><td>{{ e.from_status|fa_status|default:"—" }}</td><td>{{ e.to_status|fa_status }}</td><td>{{ e.actor }}{% if e.actor_id and e.actor == "admin" %} ({{ e.actor_id }}){% endif %}</td><td>{{ e.reason|default:"" }}</td></tr>{% endfor %}
+</table>
+
+<h2>پیامک‌ها</h2>
+<table><tr><th>قالب</th><th>وضعیت</th><th>زبان</th><th>بخش</th><th>ارسال</th></tr>
+{% for n in notifications %}<tr><td class="ltr">{{ n.template }}</td><td>{{ n.status|fa_status }}{% if n.skip_reason %} <span class="muted ltr">{{ n.skip_reason }}</span>{% endif %}</td><td>{{ n.language|default:"—" }}</td><td>{{ n.parts|default:"—" }}</td><td>{{ n.sent_at|localtime_str }}</td></tr>
+{% empty %}<tr><td colspan="5" class="muted">پیامکی نیست.</td></tr>{% endfor %}
+</table>
+
+{% if service_audit %}<h2>دفتر رویداد سرویس سفارش</h2>
+<table><tr><th>زمان</th><th>اقدام</th><th>فرد</th><th>دلیل</th></tr>
+{% for e in service_audit %}<tr><td>{{ e.created_at|localtime_str }}</td><td class="ltr">{{ e.action }}</td><td>{{ e.actor_id }}</td><td>{{ e.reason }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% endblock %}

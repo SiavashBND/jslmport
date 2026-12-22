@@ -1,0 +1,8 @@
+Django==5.1.15
+psycopg[binary]==3.2.13
+requests==2.34.2
+pyotp==2.12.5
+qrcode==8.3.1
+gunicorn==23.0.0
+whitenoise==6.12.0
+cryptography==46.0.7

@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% load panel %}{% block title %}داشبورد{% endblock %}
+{% block content %}<h1>داشبورد امروز</h1>
+{% for w in staffing %}<div class="msg warning">{{ w }}</div>{% endfor %}
+{% if stats %}
+<div class="grid">
+ <div class="card stat"><div class="n">{{ stats.total }}</div><div class="l">سفارش‌های امروز</div></div>
+ <div class="card stat"><div class="n">{{ stats.by_status|get:"Completed"|default:0 }}</div><div class="l">تکمیل‌شده</div></div>
+ <div class="card stat"><a href="{% url 'orders' %}?stuck=1"><div class="n">{{ stats.stuck }}</div></a><div class="l">گیرکرده / منتظر اقدام</div></div>
+ <div class="card stat"><a href="{% url 'orders' %}?held=1"><div class="n">{{ stats.held }}</div></a><div class="l">نگه‌داشته برای بررسی</div></div>
+ <div class="card stat"><div class="n">{{ stats.pending_approvals }}</div><div class="l">درخواست دونفره در انتظار</div></div>
+</div>
+<h2>بر اساس وضعیت</h2>
+<table><tr><th>وضعیت</th><th>تعداد</th></tr>
+{% for k, v in stats.by_status.items %}<tr><td><a href="{% url 'orders' %}?status={{ k }}">{{ k|fa_status }}</a></td><td>{{ v }}</td></tr>{% empty %}<tr><td colspan="2" class="muted">امروز سفارشی نیست.</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% if pending_changes %}<h2>تغییرات نرخ/قیمت منتظر تأیید</h2>
+<div class="card">{{ pending_changes|length }} درخواست — <a href="{% url 'pricing' %}">بررسی</a>
+{% for c in pending_changes %}{% if c.flagged %}<div class="msg warning">درخواست {{ c.kind|fa_status }} از {{ c.requested_by }} اختلاف منابع بیش از آستانه دارد.</div>{% endif %}{% endfor %}</div>{% endif %}
+{% if health is not None %}<h2>تأمین‌کننده‌ها</h2>
+<table><tr><th>کد</th><th>سلامت</th><th>مدار</th><th>نرخ موفقیت ۱۰ دقیقه</th></tr>
+{% for h in health.items %}<tr><td class="ltr">{{ h.provider_code }}</td><td>{% if h.healthy %}<span class="pill ok">سالم</span>{% else %}<span class="pill bad">مشکل</span>{% endif %}</td><td>{{ h.circuit_state }}</td><td>{{ h.success_ratio_10m|default:"—" }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% load panel %}{% block title %}افراد و نقش‌ها{% endblock %}
+{% block content %}<h1>افراد و نقش‌ها</h1>
+{% for w in warnings %}<div class="msg warning">{{ w }}</div>{% endfor %}
+<table><tr><th>نام کاربری</th><th>نام</th><th>نقش</th><th>فعال</th><th>ورود دومرحله‌ای</th><th>قفل</th><th>اقدام</th></tr>
+{% for s in staff %}<tr><td class="ltr">{{ s.user.username }}</td><td>{{ s.user.first_name }}</td><td>{{ s.get_role_display }}</td><td>{{ s.user.is_active|yesno:"بله,خیر" }}</td>
+<td>{% if s.totp_confirmed_at %}<span class="pill ok">فعال</span>{% else %}<span class="pill warn">در انتظار</span>{% endif %}</td><td>{{ s.locked_until|localtime_str }}</td>
+<td>{% if s.user_id != request.user.id %}
+<form method="post" action="{% url 'people_action' s.id 'role' %}" class="inline">{% csrf_token %}{{ role_form.role }}<input name="reason" placeholder="دلیل" required minlength="3"><button type="submit" class="ghost">تغییر نقش</button></form>
+{% if s.user.is_active %}<form method="post" action="{% url 'people_action' s.id 'deactivate' %}" class="inline">{% csrf_token %}<input name="reason" placeholder="دلیل" required minlength="3"><button type="submit" class="danger">غیرفعال</button></form>
+{% else %}<form method="post" action="{% url 'people_action' s.id 'activate' %}" class="inline">{% csrf_token %}<input name="reason" placeholder="دلیل" required minlength="3"><button type="submit">فعال</button></form>{% endif %}
+<form method="post" action="{% url 'people_action' s.id 'reset_2fa' %}" class="inline">{% csrf_token %}<input name="reason" placeholder="دلیل" required minlength="3"><button type="submit" class="ghost">بازنشانی کد</button></form>
+{% if s.locked_until %}<form method="post" action="{% url 'people_action' s.id 'unlock' %}" class="inline">{% csrf_token %}<input name="reason" placeholder="دلیل" required minlength="3"><button type="submit" class="ghost">رفع قفل</button></form>{% endif %}
+{% else %}<span class="muted">خودتان</span>{% endif %}</td></tr>{% endfor %}</table>
+<form method="post" class="card">{% csrf_token %}<h2>افزودن فرد</h2>{{ form.as_div }}<p><button type="submit">ساخت حساب</button></p></form>
+{% endblock %}

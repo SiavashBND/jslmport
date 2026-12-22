@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block title %}فعال‌سازی ورود دومرحله‌ای{% endblock %}
+{% block content %}<div class="card login"><h1>فعال‌سازی ورود دومرحله‌ای</h1>
+<p>ورود دومرحله‌ای برای همه نقش‌ها اجباری است. این کد را با یک برنامه احراز هویت (مثل Google Authenticator یا Aegis) اسکن کنید و کد ۶ رقمی را وارد کنید.</p>
+<p style="text-align:center"><img src="{{ qr }}" alt="QR" width="200" height="200"></p>
+<p class="muted">ورود دستی: <span class="ltr">{{ secret }}</span></p>
+{% if error %}<div class="msg error">{{ error }}</div>{% endif %}
+<form method="post">{% csrf_token %}
+<label for="c">کد ۶ رقمی</label><input id="c" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+<p><button type="submit">تأیید و ورود</button></p></form></div>{% endblock %}

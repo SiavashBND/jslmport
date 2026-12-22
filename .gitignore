@@ -32,3 +32,7 @@ staticfiles/
 
 # Node (tooling only)
 node_modules/
+
+# Django dev database
+services/admin-service/dev.sqlite3
+services/admin-service/staticfiles/

@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% load panel %}{% block title %}نرخ و قیمت{% endblock %}
+{% block content %}<h1>نرخ ارز و قوانین قیمت</h1>
+<p class="muted">هر تغییر دستی نرخ یا حاشیه دونفره است: یک نفر درخواست می‌دهد، نفر دوم (مالی) تأیید می‌کند و فقط آن‌گاه اعمال می‌شود. منبع افغانی: <b class="ltr">{{ afn_source }}</b> (د افغانستان بانک) · مرجع دوم تومان: <b class="ltr">{{ ref_source }}</b> (بن‌بست).</p>
+<h2>نرخ‌های معتبر</h2>
+<table><tr><th>جفت</th><th>نرخ</th><th>منبع</th><th>اعتبار</th><th>ثبت</th></tr>
+{% for r in rates %}<tr><td class="ltr">{{ r.base }}→{{ r.quote }}</td><td class="ltr">{{ r.rate }}</td><td class="ltr">{{ r.source }}</td><td>{{ r.valid_from|localtime_str }} تا {{ r.valid_until|localtime_str }}</td><td>{{ r.created_by|default:"" }}</td></tr>{% endfor %}</table>
+<h2>قوانین قیمت</h2>
+<table><tr><th>دامنه</th><th>حاشیه</th><th>تخفیف</th><th>کارمزد</th><th>اولویت</th><th>فعال</th><th>اعتبار</th></tr>
+{% for r in rules %}<tr><td>{{ r.scope }} <span class="ltr">{{ r.scope_ref|default:"" }}</span></td><td>{{ r.margin_bps|bps_pct }}</td><td>{{ r.discount_bps|bps_pct }}</td><td>{{ r.fixed_fee|money }}</td><td>{{ r.priority }}</td><td>{{ r.active|yesno:"بله,خیر" }}</td><td>{{ r.valid_from|localtime_str }} تا {{ r.valid_until|localtime_str }}</td></tr>{% endfor %}</table>
+<h2>درخواست‌های تغییر</h2>
+<table><tr><th>نوع</th><th>درخواست‌کننده</th><th>نتیجه</th><th>وضعیت</th><th>تصمیم</th></tr>
+{% for c in changes %}<tr id="c-{{ c.id }}"><td>{{ c.kind|fa_status }}</td><td>{{ c.requested_by }}<div class="muted">{{ c.reason }}</div></td>
+<td>{% if c.kind == "fx_rate" %}نرخ <span class="ltr">{{ c.result.rate }}</span> · اختلاف با بن‌بست {{ c.result.deviation_bps|bps_pct }}{% if c.flagged %} <span class="pill bad">بیش از آستانه</span>{% endif %}{% else %}<span class="ltr">{{ c.payload.scope }} {{ c.payload.scope_ref|default:"" }}</span> حاشیه {{ c.payload.margin_bps|bps_pct }}{% endif %}</td>
+<td>{{ c.status|fa_status }}{% if c.decided_by %}<div class="muted">{{ c.decided_by }}</div>{% endif %}</td>
+<td>{% if c.status == "pending" and can.pricing_decide and c.requested_by|lower != request.user.username|lower %}
+<form method="post" action="{% url 'pricing_decide' c.id 'approve' %}" class="inline">{% csrf_token %}<input name="reason" placeholder="یادداشت" maxlength="500"><button type="submit">تأیید و اعمال</button></form>
+<form method="post" action="{% url 'pricing_decide' c.id 'reject' %}" class="inline">{% csrf_token %}<input name="reason" placeholder="دلیل رد" maxlength="500"><button type="submit" class="danger">رد</button></form>
+{% elif c.status == "pending" %}<span class="muted">منتظر نفر دوم</span>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="5" class="muted">درخواستی نیست.</td></tr>{% endfor %}</table>
+{% if fx_form %}<div class="two">
+<form method="post" action="{% url 'pricing_request' 'fx_rate' %}" class="card">{% csrf_token %}<h2>درخواست نرخ دستی AFN→IRR</h2>{{ fx_form.as_div }}<p><button type="submit">ثبت درخواست</button></p></form>
+<form method="post" action="{% url 'pricing_request' 'pricing_rule' %}" class="card">{% csrf_token %}<h2>درخواست قانون قیمت (حاشیه/کارمزد)</h2>{{ rule_form.as_div }}<p><button type="submit">ثبت درخواست</button></p></form>
+</div>{% endif %}
+{% endblock %}

@@ -31,6 +31,7 @@ clients=(
   "order-service pricing:consume,pricing:read,payments:write,payments:read,providers:write,providers:read"
   "provider-engine catalog:read"
   "notification-service orders:read,users:contact"
+  "admin-service admin"
 )
 mkdir -p "$secrets"
 registry="{\"clients\":["
@@ -53,3 +54,19 @@ done
 registry+="]}"
 printf '%s\n' "$registry" > "$secrets/service-clients.json"
 chmod 644 "$secrets/service-clients.json"
+
+# Admin panel (Django): its own secrets, mounted only into admin-service.
+for name in admin-django-secret admin-field-key; do
+  f="$secrets/$name"
+  if [ ! -f "$f" ]; then
+    openssl rand -hex 32 | tr -d '\n' > "$f"
+    chmod 644 "$f"
+    echo "generated dev $name"
+  fi
+done
+f="$secrets/admin-bootstrap-password"
+if [ ! -f "$f" ]; then
+  printf 'Dev-%s' "$(openssl rand -hex 12)" > "$f"
+  chmod 644 "$f"
+  echo "generated dev first-superadmin password in $f"
+fi
