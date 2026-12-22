@@ -3,7 +3,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "claude/**"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,34 +32,40 @@ jobs:
             shared/go:
               - 'shared/go/**'
               - '.golangci.yml'
+              - '.github/workflows/ci.yml'
             services/hello-service:
               - 'services/hello-service/**'
               - 'shared/go/**'
               - '.golangci.yml'
+              - '.github/workflows/ci.yml'
             services/identity-service:
               - 'services/identity-service/**'
               - 'shared/go/**'
               - 'contracts/openapi/identity-service.yaml'
               - 'contracts/openapi/components/**'
               - '.golangci.yml'
+              - '.github/workflows/ci.yml'
             services/catalog-service:
               - 'services/catalog-service/**'
               - 'shared/go/**'
               - 'contracts/openapi/catalog-service.yaml'
               - 'contracts/openapi/components/**'
               - '.golangci.yml'
+              - '.github/workflows/ci.yml'
             services/pricing-service:
               - 'services/pricing-service/**'
               - 'shared/go/**'
               - 'contracts/openapi/pricing-service.yaml'
               - 'contracts/openapi/components/**'
               - '.golangci.yml'
+              - '.github/workflows/ci.yml'
             services/order-service:
               - 'services/order-service/**'
               - 'shared/go/**'
               - 'contracts/openapi/order-service.yaml'
               - 'contracts/openapi/components/**'
               - '.golangci.yml'
+              - '.github/workflows/ci.yml'
             services/payment-service:
               - 'services/payment-service/**'
               - 'shared/go/**'
@@ -66,6 +73,7 @@ jobs:
               - 'contracts/openapi/components/**'
               - 'contracts/events/**'
               - '.golangci.yml'
+              - '.github/workflows/ci.yml'
             services/notification-service:
               - 'services/notification-service/**'
               - 'shared/go/**'
@@ -73,6 +81,7 @@ jobs:
               - 'contracts/openapi/components/**'
               - 'contracts/i18n/**'
               - '.golangci.yml'
+              - '.github/workflows/ci.yml'
             services/provider-engine:
               - 'services/provider-engine/**'
               - 'shared/go/**'
@@ -80,6 +89,7 @@ jobs:
               - 'contracts/openapi/components/**'
               - 'contracts/events/**'
               - '.golangci.yml'
+              - '.github/workflows/ci.yml'
       - id: other
         uses: dorny/paths-filter@v3
         with:
@@ -89,14 +99,17 @@ jobs:
               - '.spectral.yaml'
               - 'scripts/validate_event_schemas.py'
               - 'scripts/check_i18n.py'
+              - '.github/workflows/ci.yml'
             infra:
               - 'infrastructure/**'
               - 'scripts/**'
               - 'Makefile'
               - '.env.example'
+              - '.github/workflows/ci.yml'
             admin:
               - 'services/admin-service/**'
               - 'shared/python/**'
+              - '.github/workflows/ci.yml'
 
   go:
     needs: changes
@@ -180,7 +193,7 @@ jobs:
 
   admin:
     needs: changes
-    if: needs.changes.outputs.admin == 'true' && hashFiles('services/admin-service/pyproject.toml') != ''
+    if: needs.changes.outputs.admin == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
