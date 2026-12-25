@@ -19,12 +19,15 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      go: ${{ steps.go.outputs.changes }}
-      contracts: ${{ steps.other.outputs.contracts }}
-      infra: ${{ steps.other.outputs.infra }}
-      admin: ${{ steps.other.outputs.admin }}
+      # A manual run (workflow_dispatch) checks everything, e.g. a new branch with no code change yet.
+      go: ${{ github.event_name == 'workflow_dispatch' && steps.all.outputs.go || steps.go.outputs.changes }}
+      contracts: ${{ github.event_name == 'workflow_dispatch' || steps.other.outputs.contracts }}
+      infra: ${{ github.event_name == 'workflow_dispatch' || steps.other.outputs.infra }}
+      admin: ${{ github.event_name == 'workflow_dispatch' || steps.other.outputs.admin }}
     steps:
       - uses: actions/checkout@v4
+      - id: all
+        run: echo "go=$(ls -d shared/go services/*/go.mod | sed 's|/go.mod||' | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
       - id: go
         uses: dorny/paths-filter@v3
         with:
