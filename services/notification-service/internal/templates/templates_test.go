@@ -3,6 +3,7 @@ package templates
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestCopyMatchesContract(t *testing.T) {
 }
 
 func TestLoad(t *testing.T) {
-	s, err := Load()
+	s, err := Load("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestLoad(t *testing.T) {
 }
 
 func TestParseRejects(t *testing.T) {
-	ok := `{"languages":["fa","prs","ps","en"],"sms":{`
+	ok := `{"currency":"IRR","languages":["fa","prs","ps","en"],"sms":{`
 	var all []string
 	for _, tr := range domain.Triggers {
 		all = append(all, `"`+string(tr.Template)+`":{"fa":"{order_no}","prs":"{order_no}","ps":"{order_no}","en":"{order_no}"}`)
@@ -49,6 +50,9 @@ func TestParseRejects(t *testing.T) {
 	}
 	for name, body := range map[string]string{
 		"not json":            `{`,
+		"no currency":         strings.Replace(ok, `"currency":"IRR",`, ``, 1) + strings.Join(all, ",") + `}}`,
+		"unknown currency":    strings.Replace(ok, `"IRR"`, `"XXX"`, 1) + strings.Join(all, ",") + `}}`,
+		"no languages":        strings.Replace(ok, `"fa","prs","ps","en"`, ``, 1) + strings.Join(all, ",") + `}}`,
 		"template missing":    ok + `}}`,
 		"language missing":    ok + strings.Replace(strings.Join(all, ","), `"ps":"{order_no}",`, ``, 1) + `}}`,
 		"placeholder differs": ok + strings.Replace(strings.Join(all, ","), `"en":"{order_no}"`, `"en":"{order}"`, 1) + `}}`,
@@ -56,5 +60,34 @@ func TestParseRejects(t *testing.T) {
 		if _, err := parse([]byte(body)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// Another deployment brings its own file: its languages, its currency.
+func TestLoadOtherDeployment(t *testing.T) {
+	var all []string
+	for _, tr := range domain.Triggers {
+		all = append(all, `"`+string(tr.Template)+`":{"fr":"Payé {amount} EUR, commande {order_ref}","en":"Paid {amount} EUR, order {order_ref}"}`)
+	}
+	path := filepath.Join(t.TempDir(), "messages.json")
+	body := `{"currency":"EUR","languages":["fr","en"],"sms":{` + strings.Join(all, ",") + `}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(path)
+	if err != nil || s.Currency != "EUR" {
+		t.Fatalf("%+v %v", s.Currency, err)
+	}
+	if txt, ok := s.Text(domain.TplPaymentSucceeded, "fr"); !ok || !strings.Contains(txt, "{amount} EUR") {
+		t.Errorf("fr text %q", txt)
+	}
+	if s.CheckLanguages([]string{"fr"}) != nil || s.CheckLanguages([]string{"fa"}) == nil {
+		t.Error("SMS_LANGUAGES must be checked against the file's languages")
+	}
+	if _, err := Load(filepath.Join(t.TempDir(), "missing.json")); err == nil {
+		t.Error("missing file accepted")
+	}
+	if iran, _ := Load(""); iran.Currency != "IRR" || iran.CheckLanguages([]string{"en"}) != nil {
+		t.Errorf("built-in Iran file: %s", iran.Currency)
 	}
 }

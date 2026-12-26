@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% load panel %}{% block title %}نرخ و قیمت{% endblock %}
 {% block content %}<h1>نرخ ارز و قوانین قیمت</h1>
-<p class="muted">هر تغییر دستی نرخ یا حاشیه دونفره است: یک نفر درخواست می‌دهد، نفر دوم (مالی) تأیید می‌کند و فقط آن‌گاه اعمال می‌شود. منبع افغانی: <b class="ltr">{{ afn_source }}</b> (د افغانستان بانک) · مرجع دوم تومان: <b class="ltr">{{ ref_source }}</b> (بن‌بست).</p>
+<p class="muted">هر تغییر دستی نرخ یا حاشیه دونفره است: یک نفر درخواست می‌دهد، نفر دوم (مالی) تأیید می‌کند و فقط آن‌گاه اعمال می‌شود. منبع افغانی: <b class="ltr">{{ afn_source }}</b> (د افغانستان بانک) · مرجع دوم {{ pay_currency_name }}: <b class="ltr">{{ ref_source }}</b> ({{ ref_name }}).</p>
 <h2>نرخ‌های معتبر</h2>
 <table><tr><th>جفت</th><th>نرخ</th><th>منبع</th><th>اعتبار</th><th>ثبت</th></tr>
 {% for r in rates %}<tr><td class="ltr">{{ r.base }}→{{ r.quote }}</td><td class="ltr">{{ r.rate }}</td><td class="ltr">{{ r.source }}</td><td>{{ r.valid_from|localtime_str }} تا {{ r.valid_until|localtime_str }}</td><td>{{ r.created_by|default:"" }}</td></tr>{% endfor %}</table>

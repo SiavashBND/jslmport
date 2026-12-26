@@ -150,9 +150,12 @@ LOGGING = {
 }
 
 # FX sources by policy (pricing-service checks them again): AFN from Da
-# Afghanistan Bank, the second toman source Bonbast.
+# Afghanistan Bank; the second source of the pay-currency leg (Iran: Bonbast).
 FX_AFN_SOURCE = env("FX_AFN_SOURCE", "dab")
 FX_REFERENCE_SOURCE = env("FX_REFERENCE_SOURCE", "bonbast")
+# Name of the pay currency in the FX form (Iran: ریال; Arika: یورو).
+PAY_CURRENCY_NAME = env("PAY_CURRENCY_NAME", "ریال")
+FX_REFERENCE_NAME = env("FX_REFERENCE_NAME", "بن‌بست")
 
 # Behind a proxy that sets X-Real-IP (gateway), trust it for the audit log.
 TRUST_X_REAL_IP = env("TRUST_X_REAL_IP", "false").lower() == "true"

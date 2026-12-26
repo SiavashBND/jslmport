@@ -277,7 +277,7 @@ func (s *Service) render(n domain.Notification, o domain.Order, lang string) (st
 	if !ok {
 		return "", fmt.Errorf("%w: no %s text for %s", domain.ErrRender, lang, n.Template)
 	}
-	vars, err := domain.Vars(n, o, lang, s.SupportPhone)
+	vars, err := domain.Vars(n, o, lang, s.SupportPhone, s.Templates.Currency)
 	if err != nil {
 		return "", err
 	}

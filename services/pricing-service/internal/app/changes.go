@@ -199,7 +199,8 @@ func (s *Service) DecideChange(ctx context.Context, id uuid.UUID, adminID string
 				return ChangeRequest{}, apperr.BusinessRule(CodeChangeStale, "the rate inputs are no longer valid; reject and request again").
 					WithDetails(map[string]any{"problems": err.Error()})
 			}
-			rate = &domain.FxRate{ID: applied, Base: "AFN", Quote: "IRR", Rate: res.Rate, Source: fx.Source(c.ID.String(), res),
+			// The pay leg ("irr_per_usd" in the form) is in the deployment's first pay currency.
+			rate = &domain.FxRate{ID: applied, Base: "AFN", Quote: s.Cfg.PayCurrencies[0], Rate: res.Rate, Source: fx.Source(c.ID.String(), res),
 				RecordedAt: s.now(), ValidFrom: fx.ValidFrom.UTC(), ValidUntil: fx.ValidUntil.UTC(), CreatedBy: actor}
 			if err := rate.Validate(); err != nil {
 				return ChangeRequest{}, fieldErrors("invalid fx rate", err)

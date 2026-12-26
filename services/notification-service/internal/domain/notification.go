@@ -253,13 +253,14 @@ func OrderRef(orderNo string) string {
 // ErrRender: the text cannot be built (a bug or bad data, not transient).
 var ErrRender = errors.New("cannot render message")
 
-// Vars builds the template values. Amounts are shown in toman.
-func Vars(n Notification, o Order, lang, supportPhone string) (map[string]string, error) {
+// Vars builds the template values. Amounts are shown in the display unit of
+// currency, the one the texts name (Iran: toman).
+func Vars(n Notification, o Order, lang, supportPhone, currency string) (map[string]string, error) {
 	amount := o.PayAmount
 	if n.Amount != nil {
 		amount = *n.Amount
 	}
-	shown, err := Amount(amount)
+	shown, err := Amount(amount, currency)
 	if err != nil {
 		return nil, err
 	}
@@ -273,16 +274,12 @@ func Vars(n Notification, o Order, lang, supportPhone string) (map[string]string
 	}, nil
 }
 
-// TemplateCurrency is the currency the message texts name ("toman").
-// shortcut: texts are toman-only, so any other currency is refused; stage B2 makes texts per deployment.
-const TemplateCurrency = money.IRR
-
-// Amount shows m in display units (toman for IRR). An amount in another
-// currency than the texts name, or not whole toman, is refused rather than
-// rounded: an SMS never shows a different amount than was paid.
-func Amount(m money.Money) (string, error) {
-	if m.Currency != TemplateCurrency {
-		return "", fmt.Errorf("%w: amount in %s, texts are in %s", ErrRender, m.Currency, TemplateCurrency)
+// Amount shows m in display units (toman for IRR, euro for EUR). An amount in
+// another currency than the texts name (currency), or not whole toman, is refused
+// rather than rounded: an SMS never shows a different amount than was paid.
+func Amount(m money.Money, currency string) (string, error) {
+	if m.Currency != currency {
+		return "", fmt.Errorf("%w: amount in %s, texts are in %s", ErrRender, m.Currency, currency)
 	}
 	s, err := money.Format(m)
 	if err != nil {

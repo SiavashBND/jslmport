@@ -100,3 +100,14 @@ def test_log_lines_mask_phone_numbers():
     rec = logging.LogRecord("x", logging.INFO, "f", 1, "sms to +93701234567 and +989121234567", None, None)
     line = JSONFormatter().format(rec)
     assert "+93701234567" not in line and "+989121234567" not in line and "***4567" in line
+
+
+def test_fx_form_labels_follow_deployment_settings(settings):
+    from apps.panel.forms import FxChangeForm
+
+    f = FxChangeForm()
+    assert f.fields["ref_rate"].label == "ریال به ازای هر دلار (بن‌بست، مرجع دوم)"
+    settings.PAY_CURRENCY_NAME, settings.FX_REFERENCE_NAME = "یورو", "ECB"
+    f = FxChangeForm()
+    assert f.fields["irr_rate"].label == "یورو به ازای هر دلار (منبع اصلی)"
+    assert f.fields["ref_observed_at"].label == "زمان خواندن ECB"

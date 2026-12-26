@@ -16,7 +16,7 @@ func TestLoad(t *testing.T) {
 	for k, v := range map[string]string{
 		"ENVIRONMENT": "prod", "SMS_PROVIDER": "acme", "UNDER_REVIEW_SMS_DELAY": "48h",
 		"SEND_INTERVAL": "1ms", "SMS_MAX_ATTEMPTS": "0", "SMS_MAX_AGE": "1m",
-		"SMS_LANGUAGES": "en,de", "SUPPORT_PHONE": " ",
+		"SUPPORT_PHONE": " ",
 	} {
 		t.Run(k, func(t *testing.T) {
 			t.Setenv(k, v)

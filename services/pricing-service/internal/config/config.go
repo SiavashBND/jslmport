@@ -3,10 +3,12 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/siavashbnd/jslmport/shared/go/env"
+	"github.com/siavashbnd/jslmport/shared/go/money"
 )
 
 type Config struct {
@@ -89,6 +91,11 @@ func Load() (Config, error) {
 	}
 	if len(c.PayCurrencies) == 0 {
 		errs = append(errs, errors.New("PAY_CURRENCIES must list at least one currency"))
+	}
+	for _, cur := range c.PayCurrencies {
+		if _, err := money.Exponent(cur); err != nil {
+			errs = append(errs, fmt.Errorf("PAY_CURRENCIES: %w", err))
+		}
 	}
 	return c, errors.Join(errs...)
 }

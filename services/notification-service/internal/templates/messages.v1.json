@@ -1,5 +1,6 @@
 {
   "_comment": "User-facing texts in four languages (fa, prs, ps, en). Pashto (ps): reviewed proposals of 2026-12 applied; open questions (word for top-up and for bundle) still pending (docs/i18n/pashto-review.md). Placeholders in {braces} must be identical in every language. Amounts are in toman; msisdn is shown masked. SMS: only the languages in SMS_LANGUAGES are sent (default en, decision of 2026-12); the other SMS texts are kept for later. English SMS must stay one GSM-7 part (checked by scripts/check_i18n.py). {order_ref} is the short order reference (the order number's sequence, e.g. 123 for ORD-20261219-000123).",
+  "currency": "IRR",
   "languages": [
     "fa",
     "prs",

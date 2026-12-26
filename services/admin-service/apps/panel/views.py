@@ -284,6 +284,8 @@ def pricing(request):
         "rule_form": RuleChangeForm() if allowed(role, "pricing.request") else None,
         "afn_source": settings.FX_AFN_SOURCE,
         "ref_source": settings.FX_REFERENCE_SOURCE,
+        "pay_currency_name": settings.PAY_CURRENCY_NAME,
+        "ref_name": settings.FX_REFERENCE_NAME,
     }
     return render(request, "panel/pricing.html", ctx)
 
@@ -322,7 +324,7 @@ def pricing_request(request, kind):
         after={"payload": body[kind if kind == "fx_rate" else "rule"], "result": res.get("result"), "flagged": res.get("flagged")},
     )
     if res.get("flagged"):
-        messages.warning(request, "اختلاف دو منبع تومان از آستانه بیشتر است؛ درخواست با علامت هشدار ثبت شد.")
+        messages.warning(request, f"اختلاف دو منبع {settings.PAY_CURRENCY_NAME} از آستانه بیشتر است؛ درخواست با علامت هشدار ثبت شد.")
     messages.success(request, "درخواست ثبت شد؛ تا تأیید نفر دوم (مالی) اعمال نمی‌شود.")
     return redirect("pricing")
 

@@ -94,8 +94,11 @@ func run(args []string) error {
 		return fmt.Errorf("service client secret: %w", err)
 	}
 
-	tpls, err := templates.Load()
+	tpls, err := templates.Load(cfg.MessagesFile)
 	if err != nil {
+		return err
+	}
+	if err := tpls.CheckLanguages(cfg.SMSLanguages); err != nil {
 		return err
 	}
 

@@ -62,20 +62,29 @@ def _rate(value: str) -> str:
 
 
 class FxChangeForm(forms.Form):
-    """The two legs of the AFN→IRR rate plus the second toman source. The
-    sources of the AFN leg and the reference are fixed by policy (DAB and
-    Bonbast); pricing-service checks them again."""
+    """The two legs of the AFN→pay-currency rate plus a second source for the
+    pay leg. The sources of the AFN leg and the reference are fixed by policy
+    (Iran: DAB and Bonbast); pricing-service checks them again. Labels name the
+    pay currency and reference source from settings."""
 
     afn_rate = forms.CharField(label="افغانی به ازای هر دلار (د افغانستان بانک)", max_length=30)
     afn_observed_at = LocalDateTime(label="زمان خواندن نرخ DAB")
-    irr_rate = forms.CharField(label="ریال به ازای هر دلار (منبع اصلی)", max_length=30)
-    irr_source = forms.CharField(label="منبع اصلی ریال", max_length=100)
+    irr_rate = forms.CharField(max_length=30)
+    irr_source = forms.CharField(max_length=100)
     irr_observed_at = LocalDateTime(label="زمان خواندن منبع اصلی")
-    ref_rate = forms.CharField(label="ریال به ازای هر دلار (بن‌بست، مرجع دوم)", max_length=30)
-    ref_observed_at = LocalDateTime(label="زمان خواندن بن‌بست")
+    ref_rate = forms.CharField(max_length=30)
+    ref_observed_at = LocalDateTime()
     valid_from = LocalDateTime(label="اعتبار از")
     valid_until = LocalDateTime(label="اعتبار تا")
     reason = forms.CharField(label="دلیل", min_length=3, max_length=500)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        cur, ref = settings.PAY_CURRENCY_NAME, settings.FX_REFERENCE_NAME
+        self.fields["irr_rate"].label = f"{cur} به ازای هر دلار (منبع اصلی)"
+        self.fields["irr_source"].label = f"منبع اصلی {cur}"
+        self.fields["ref_rate"].label = f"{cur} به ازای هر دلار ({ref}، مرجع دوم)"
+        self.fields["ref_observed_at"].label = f"زمان خواندن {ref}"
 
     def clean_afn_rate(self):
         return _rate(self.cleaned_data["afn_rate"])

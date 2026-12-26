@@ -7,9 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/siavashbnd/jslmport/shared/go/money"
 )
 
 // Pages serves the simulated bank's payment page:
@@ -28,7 +29,8 @@ func (p *Pages) Routes(r chi.Router, base string) {
 
 type pageData struct {
 	Authority string
-	Toman     string
+	Amount    string // in display units, e.g. "125,000"
+	Unit      string // "تومان" for IRR, else the currency code
 	Status    string
 	Message   string
 	ReturnURL string
@@ -57,7 +59,8 @@ func (p *Pages) show(w http.ResponseWriter, r *http.Request) {
 		_ = page.Execute(w, pageData{Status: "missing", Message: "این جلسه پرداخت پیدا نشد."})
 		return
 	}
-	d := pageData{Authority: s.Authority, Toman: toman(s.Amount.Amount), Status: s.Status}
+	d := pageData{Authority: s.Authority, Status: s.Status}
+	d.Amount, d.Unit = shown(s.Amount)
 	switch {
 	case s.Status == Pending && !p.G.now().Before(s.ExpiresAt):
 		d.Status, d.Message = "expired", "مهلت پرداخت این سفارش تمام شده است."
@@ -96,7 +99,8 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 	}
 	if next == "" {
 		// "Paid, then closed the browser": no callback reaches the shop.
-		d := pageData{Status: "closed", Toman: toman(s.Amount.Amount), Message: "پرداخت انجام شد، ولی فرض کنید مرورگر بسته شد و به فروشگاه برنگشتید."}
+		d := pageData{Status: "closed", Message: "پرداخت انجام شد، ولی فرض کنید مرورگر بسته شد و به فروشگاه برنگشتید."}
+		d.Amount, d.Unit = shown(s.Amount)
 		if s.Reference != nil {
 			d.Reference = *s.Reference
 		}
@@ -107,17 +111,16 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // G710: not user-controlled
 }
 
-// toman formats rials as toman with thousands separators.
-func toman(rials int64) string {
-	s := strconv.FormatInt(rials/10, 10)
-	var b strings.Builder
-	for i, c := range s {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			b.WriteByte(',')
+// shown is the amount and unit the page displays. An amount the page cannot
+// show exactly (not whole toman) is shown in its smallest unit instead of rounded.
+func shown(m money.Money) (string, string) {
+	if s, err := money.Format(m); err == nil {
+		if m.Currency == money.IRR {
+			return s, "تومان"
 		}
-		b.WriteRune(c)
+		return s, m.Currency
 	}
-	return b.String()
+	return strconv.FormatInt(m.Amount, 10), m.Currency
 }
 
 // page.html holds Persian text (with zero-width non-joiners), so it lives

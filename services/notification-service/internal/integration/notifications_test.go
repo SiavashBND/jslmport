@@ -139,7 +139,7 @@ func setup(t *testing.T) *env {
 	p := newPeers()
 	peerSrv := httptest.NewServer(p.handler())
 	t.Cleanup(peerSrv.Close)
-	tpls, err := templates.Load()
+	tpls, err := templates.Load("")
 	if err != nil {
 		t.Fatal(err)
 	}

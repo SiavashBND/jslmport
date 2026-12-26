@@ -61,7 +61,7 @@ type Repository interface {
 }
 
 type Config struct {
-	PayCurrencies []string // supported pay currencies (MVP: IRR)
+	PayCurrencies []string // supported pay currencies (Iran: IRR); the first is the one a two-person FX change sets
 	// RoundUpTo is the step the total is rounded up to, per pay currency,
 	// in minor units (IRR: 1000 rials). Missing means 1.
 	RoundUpTo map[string]int64

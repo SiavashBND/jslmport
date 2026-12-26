@@ -74,12 +74,15 @@ func TestDecide(t *testing.T) {
 
 func TestAmount(t *testing.T) {
 	for in, want := range map[int64]string{0: "0", 10: "1", 12_340: "1,234", 12_500_000: "1,250,000", 10_000_000_000: "1,000,000,000"} {
-		if got, err := Amount(money.Money{Amount: in, Currency: "IRR"}); err != nil || got != want {
+		if got, err := Amount(money.Money{Amount: in, Currency: "IRR"}, "IRR"); err != nil || got != want {
 			t.Errorf("%d: %q %v", in, got, err)
 		}
 	}
+	if got, err := Amount(money.Money{Amount: 1250, Currency: "EUR"}, "EUR"); err != nil || got != "12.50" {
+		t.Errorf("EUR texts: %q %v", got, err)
+	}
 	for _, bad := range []money.Money{{Amount: 15, Currency: "IRR"}, {Amount: 100, Currency: "USD"}, {Amount: 1250, Currency: "EUR"}, {Amount: -10, Currency: "IRR"}} {
-		if _, err := Amount(bad); !errors.Is(err, ErrRender) {
+		if _, err := Amount(bad, "IRR"); !errors.Is(err, ErrRender) {
 			t.Errorf("%v accepted", bad)
 		}
 	}
@@ -114,7 +117,7 @@ func TestRender(t *testing.T) {
 func TestVars(t *testing.T) {
 	o := Order{OrderNo: "ORD-20261219-000123", RecipientMSISDN: "+93799123456", PayAmount: money.Money{Amount: 12_500_000, Currency: "IRR"},
 		Product: ProductNames{FA: "شارژ 100 افغانی", PRS: "کریدت 100 افغانی", EN: "100 AFN airtime"}}
-	v, err := Vars(Notification{}, o, "ps", "021-1234")
+	v, err := Vars(Notification{}, o, "ps", "021-1234", "IRR")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,11 +126,11 @@ func TestVars(t *testing.T) {
 		t.Fatalf("%v", v)
 	}
 	// The event's amount (a refund) wins over the order's price.
-	if v, _ := Vars(Notification{Amount: irr(5_000_000)}, o, "fa", ""); v["amount"] != "500,000" {
+	if v, _ := Vars(Notification{Amount: irr(5_000_000)}, o, "fa", "", "IRR"); v["amount"] != "500,000" {
 		t.Fatalf("refund amount: %v", v["amount"])
 	}
 	o.PayAmount = money.Money{Amount: 5, Currency: "IRR"}
-	if _, err := Vars(Notification{}, o, "fa", ""); !errors.Is(err, ErrRender) {
+	if _, err := Vars(Notification{}, o, "fa", "", "IRR"); !errors.Is(err, ErrRender) {
 		t.Fatal("fraction of a toman accepted")
 	}
 }
