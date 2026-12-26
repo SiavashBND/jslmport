@@ -286,7 +286,7 @@ func Amount(m money.Money) (string, error) {
 	}
 	s, err := money.Format(m)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrRender, err)
+		return "", fmt.Errorf("%w: %w", ErrRender, err)
 	}
 	return s, nil
 }

@@ -122,7 +122,7 @@ func TestFxRateValidate(t *testing.T) {
 		t.Fatalf("%v %s", err, ok.Rate)
 	}
 	cases := map[string]func(*FxRate){
-		"base":        func(r *FxRate) { r.Base = "EUR" },
+		"base":        func(r *FxRate) { r.Base = "GBP" },
 		"quote":       func(r *FxRate) { r.Quote = "AFN" },
 		"rate":        func(r *FxRate) { r.Rate = "0" },
 		"source":      func(r *FxRate) { r.Source = "" },
