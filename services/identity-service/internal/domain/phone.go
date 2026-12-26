@@ -26,6 +26,7 @@ var mobilePlans = []struct {
 }{
 	{"IR", regexp.MustCompile(`^\+989\d{9}$`)},
 	{"AF", regexp.MustCompile(`^\+937\d{8}$`)},
+	{"FR", regexp.MustCompile(`^\+33[67]\d{8}$`)}, // mobile only; allowed only where ALLOWED_PHONE_COUNTRIES lists FR (Arika)
 }
 
 var persianDigits = strings.NewReplacer(

@@ -26,6 +26,10 @@ func TestNormalizePhone(t *testing.T) {
 		{"+982112345678", "", "", both, ErrInvalidPhone}, // landline
 		{"+98912123456", "", "", both, ErrInvalidPhone},  // short
 		{"+14155550100", "", "", both, ErrInvalidPhone},
+		{"+33612345678", "", "", both, ErrCountryNotSupported}, // French mobile: not allowed in Iran's list
+		{"+33612345678", "+33612345678", "FR", []string{"FR", "AF"}, nil},
+		{"+33 7 12 34 56 78", "+33712345678", "FR", []string{"FR", "AF"}, nil},
+		{"+33112345678", "", "", []string{"FR", "AF"}, ErrInvalidPhone}, // French landline
 		{"abc", "", "", both, ErrInvalidPhone},
 		{"", "", "", both, ErrInvalidPhone},
 	}

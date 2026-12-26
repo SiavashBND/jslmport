@@ -150,7 +150,7 @@ func (c Config) ClientSecret() (string, error) {
 // unset and cur is IRR, it falls back to the older Iran variable irrKey
 // (irrDef, times mul to reach rial). Otherwise it returns -1, which fails validation.
 func amountEnv(key, cur, irrKey string, irrDef, mul int64) int64 {
-	if v, ok := os.LookupEnv(key); ok {
+	if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" { // compose passes unset values as ""
 		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 		if err != nil {
 			return -1

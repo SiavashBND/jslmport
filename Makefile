@@ -2,7 +2,9 @@
 # tooling so each service still builds/tests/migrates independently.
 
 SHELL        := /bin/bash
-COMPOSE      := docker compose --env-file .env -f infrastructure/docker/docker-compose.yml
+# Deployment profile: iran (default) or arika. Its settings file is read after .env.
+DEPLOYMENT   ?= iran
+COMPOSE      := docker compose --env-file .env --env-file infrastructure/deploy/$(DEPLOYMENT).env -f infrastructure/docker/docker-compose.yml
 GO_MODULES   := shared/go $(wildcard services/*-service) $(wildcard services/provider-engine)
 GO_SERVICES  := $(filter services/%,$(GO_MODULES))
 # Services with migrations (directory contains at least one *.up.sql).

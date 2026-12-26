@@ -13,6 +13,12 @@ func TestAutoRefundCeiling(t *testing.T) {
 	if c.PayCurrency != "IRR" || c.AutoRefundMax != 1_000_000 || c.UserDailyAmount != 50_000_000 {
 		t.Fatalf("Iran defaults: %s, ceiling %d, daily %d", c.PayCurrency, c.AutoRefundMax, c.UserDailyAmount)
 	}
+	// Compose passes an unset variable as "": that must mean "not set", not "invalid".
+	t.Setenv("AUTO_REFUND_MAX", "")
+	t.Setenv("RISK_USER_DAILY_AMOUNT", "")
+	if c, err := Load(); err != nil || c.AutoRefundMax != 1_000_000 {
+		t.Fatalf("empty generic variables: %d %v", c.AutoRefundMax, err)
+	}
 	t.Setenv("AUTO_REFUND_MAX_TOMAN", "0")
 	if c, _ := Load(); c.AutoRefundMax != 0 {
 		t.Fatal("0 must mean every refund needs a person")

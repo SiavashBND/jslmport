@@ -91,3 +91,11 @@ func TestLoadOtherDeployment(t *testing.T) {
 		t.Errorf("built-in Iran file: %s", iran.Currency)
 	}
 }
+
+// The Arika deployment profile's texts must load (infrastructure/deploy/arika).
+func TestArikaProfileTexts(t *testing.T) {
+	s, err := Load("../../../../infrastructure/deploy/arika/messages.json")
+	if err != nil || s.Currency != "EUR" || s.CheckLanguages([]string{"en", "fr"}) != nil {
+		t.Fatalf("%v %v", s.Currency, err)
+	}
+}

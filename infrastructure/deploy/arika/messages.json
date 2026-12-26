@@ -1,0 +1,38 @@
+{
+  "_comment": "DRAFT sample texts for the Arika deployment (EUR; en, fr), only so the profile starts and can be tested. Arika's team replaces them with reviewed texts (and adds prs, ps). Same placeholders as contracts/i18n/messages.v1.json.",
+  "currency": "EUR",
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "sms": {
+    "otp": {
+      "en": "Your login code: {code}. Do not share it.",
+      "fr": "Votre code de connexion : {code}. Ne le partagez pas."
+    },
+    "payment_succeeded": {
+      "en": "Paid {amount} EUR for order #{order_ref}. Top-up to {msisdn} is on its way.",
+      "fr": "Commande #{order_ref} : {amount} EUR payés. Recharge vers {msisdn} en cours."
+    },
+    "payment_failed": {
+      "en": "Order #{order_ref}: payment failed. No money was taken.",
+      "fr": "Commande #{order_ref} : paiement échoué. Aucun montant n'a été prélevé."
+    },
+    "order_completed": {
+      "en": "Order #{order_ref}: {product} sent to {msisdn}.",
+      "fr": "Commande #{order_ref} : {product} envoyé au {msisdn}."
+    },
+    "order_under_review": {
+      "en": "Order #{order_ref}: top-up is being checked. We will text you the result.",
+      "fr": "Commande #{order_ref} : recharge en vérification. Nous vous enverrons le résultat."
+    },
+    "refund_pending": {
+      "en": "Order #{order_ref}: top-up failed. {amount} EUR will be returned to your card.",
+      "fr": "Commande #{order_ref} : recharge échouée. {amount} EUR seront rendus sur votre carte."
+    },
+    "refund_completed": {
+      "en": "Order #{order_ref}: {amount} EUR returned to your card.",
+      "fr": "Commande #{order_ref} : {amount} EUR rendus sur votre carte."
+    }
+  }
+}

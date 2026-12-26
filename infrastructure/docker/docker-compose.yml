@@ -148,6 +148,7 @@ services:
       <<: *go-env
       HTTP_ADDR: ":8101"
       DATABASE_URL: postgres://identity_svc:${IDENTITY_DB_PASSWORD}@postgres:5432/identity?sslmode=disable
+      ALLOWED_PHONE_COUNTRIES: ${ALLOWED_PHONE_COUNTRIES:-IR,AF}
       MIGRATE_ON_START: "true"
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
@@ -194,7 +195,7 @@ services:
       DATABASE_URL: postgres://pricing_svc:${PRICING_DB_PASSWORD}@postgres:5432/pricing?sslmode=disable
       MIGRATE_ON_START: "true"
       CATALOG_URL: http://catalog-service:8102
-      PAY_CURRENCIES: IRR
+      PAY_CURRENCIES: ${PAY_CURRENCY:-IRR}
       ROUND_IRR_TO: "1000"
       QUOTE_TTL: 10m
       FX_AFN_SOURCE: ${FX_AFN_SOURCE:-dab}
@@ -226,6 +227,11 @@ services:
       # Refunds after a definitive top-up failure: automatic up to this
       # amount (toman), above it one admin approves. 0 = always an admin.
       AUTO_REFUND_MAX_TOMAN: ${AUTO_REFUND_MAX_TOMAN:-100000}
+      # Deployment profile (infrastructure/deploy/*.env). Outside IRR the two
+      # limits below are required, in the currency's smallest unit.
+      PAY_CURRENCY: ${PAY_CURRENCY:-IRR}
+      AUTO_REFUND_MAX: ${AUTO_REFUND_MAX:-}
+      RISK_USER_DAILY_AMOUNT: ${RISK_USER_DAILY_AMOUNT:-}
       SERVICE_CLIENT_ID: order-service
       SERVICE_CLIENT_SECRET_FILE: /run/secrets/order_service_client_secret
       JWKS_URL: http://identity-service:8101/.well-known/jwks.json
@@ -309,8 +315,12 @@ services:
       SMS_PROVIDER: mock
       SUPPORT_PHONE: ${SUPPORT_PHONE:-021-0000-0000}
       SMS_LANGUAGES: ${SMS_LANGUAGES:-en}
+      # Empty: built-in Iran texts. Arika: /etc/deployment/messages.json.
+      MESSAGES_FILE: ${MESSAGES_FILE:-}
       UNDER_REVIEW_SMS_DELAY: ${UNDER_REVIEW_SMS_DELAY:-10m}
     secrets: [notification_service_client_secret]
+    volumes:
+      - ${DEPLOYMENT_DIR:-../deploy/iran}:/etc/deployment:ro
     ports: ["127.0.0.1:8107:8107"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -402,6 +412,8 @@ services:
       SUPPORT_PHONE: ${SUPPORT_PHONE:-021-0000-0000}
       FX_AFN_SOURCE: ${FX_AFN_SOURCE:-dab}
       FX_REFERENCE_SOURCE: ${FX_REFERENCE_SOURCE:-bonbast}
+      PAY_CURRENCY_NAME: ${PAY_CURRENCY_NAME:-ریال}
+      FX_REFERENCE_NAME: ${FX_REFERENCE_NAME:-بن‌بست}
       LOG_LEVEL: info
     secrets: [admin_django_secret, admin_field_key, admin_bootstrap_password, admin_service_client_secret]
     ports: ["127.0.0.1:8000:8000"]
