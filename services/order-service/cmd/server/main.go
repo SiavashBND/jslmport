@@ -110,12 +110,12 @@ func run(args []string) error {
 		PaymentList: payments,
 		Providers:   &clients.Providers{BaseURL: cfg.ProviderURL, HTTP: httpclient.New(httpclient.Options{Timeout: 10 * time.Second}), Tokens: tokens},
 		// The operator's ceiling for automatic refunds (0: always a person).
-		AutoRefundMax:    cfg.AutoRefundMaxIRR(),
+		AutoRefundMax:    cfg.AutoRefundMax,
 		PaymentReturnURL: cfg.PaymentReturnURL,
 		Log:              log,
 		StuckAfter:       cfg.StuckAfter,
 		Risk: app.RiskLimits{
-			UserDailyOrders: cfg.UserDailyOrders, UserDailyAmount: cfg.UserDailyAmountIRR,
+			Currency: cfg.PayCurrency, UserDailyOrders: cfg.UserDailyOrders, UserDailyAmount: cfg.UserDailyAmount,
 			RecipientDailyOrders: cfg.RecipientDailyOrders, RecipientDailyUsers: cfg.RecipientDailyUsers,
 			BurstOrders: cfg.BurstOrders, BurstWindow: cfg.BurstWindow,
 		},
@@ -141,7 +141,7 @@ func run(args []string) error {
 			stop()
 		}
 	}()
-	log.Info("saga configured", "auto_refund_max_toman", cfg.AutoRefundMaxToman)
+	log.Info("saga configured", "pay_currency", cfg.PayCurrency, "auto_refund_max", cfg.AutoRefundMax)
 
 	router := server.NewRouter(log, map[string]health.Checker{"postgres": pool.Ping, "rabbitmq": mq.Ping})
 	handler.Routes(router)

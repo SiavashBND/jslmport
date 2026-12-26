@@ -72,14 +72,14 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-func TestToman(t *testing.T) {
+func TestAmount(t *testing.T) {
 	for in, want := range map[int64]string{0: "0", 10: "1", 12_340: "1,234", 12_500_000: "1,250,000", 10_000_000_000: "1,000,000,000"} {
-		if got, err := Toman(money.Money{Amount: in, Currency: "IRR"}); err != nil || got != want {
+		if got, err := Amount(money.Money{Amount: in, Currency: "IRR"}); err != nil || got != want {
 			t.Errorf("%d: %q %v", in, got, err)
 		}
 	}
-	for _, bad := range []money.Money{{Amount: 15, Currency: "IRR"}, {Amount: 100, Currency: "USD"}, {Amount: -10, Currency: "IRR"}} {
-		if _, err := Toman(bad); !errors.Is(err, ErrRender) {
+	for _, bad := range []money.Money{{Amount: 15, Currency: "IRR"}, {Amount: 100, Currency: "USD"}, {Amount: 1250, Currency: "EUR"}, {Amount: -10, Currency: "IRR"}} {
+		if _, err := Amount(bad); !errors.Is(err, ErrRender) {
 			t.Errorf("%v accepted", bad)
 		}
 	}

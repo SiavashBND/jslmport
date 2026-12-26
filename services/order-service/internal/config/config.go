@@ -3,11 +3,14 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/siavashbnd/jslmport/shared/go/env"
+	"github.com/siavashbnd/jslmport/shared/go/money"
 )
 
 type Config struct {
@@ -40,16 +43,19 @@ type Config struct {
 
 	// Saga (ADR-0013).
 	DispatchInterval time.Duration
-	// AutoRefundMaxToman: after a definitive top-up failure, refunds up to
-	// this amount (toman) go out without a person; above it one admin must
-	// approve. Default 100,000 toman (business decision, stage 7); 0 means
-	// every refund needs approval.
-	AutoRefundMaxToman int64
-	ReconcileHourUTC   int
+	// PayCurrency is the one currency orders are paid in (Iran: IRR). The
+	// amount limits below are in its smallest unit.
+	PayCurrency string
+	// AutoRefundMax: after a definitive top-up failure, refunds up to this
+	// amount go out without a person; above it one admin must approve.
+	// 0 means every refund needs approval. IRR default: 100,000 toman
+	// (business decision, stage 7), from AUTO_REFUND_MAX_TOMAN.
+	AutoRefundMax    int64
+	ReconcileHourUTC int
 
 	// Fraud-control limits (ADR-0011).
 	UserDailyOrders      int
-	UserDailyAmountIRR   int64
+	UserDailyAmount      int64 // in PayCurrency
 	RecipientDailyOrders int
 	RecipientDailyUsers  int
 	BurstOrders          int
@@ -88,12 +94,10 @@ func Load() (Config, error) {
 		ExpiryInterval: env.Duration("EXPIRY_INTERVAL", time.Minute),
 		StuckAfter:     env.Duration("STUCK_AFTER", 10*time.Minute),
 
-		DispatchInterval:   env.Duration("DISPATCH_INTERVAL", 2*time.Second),
-		AutoRefundMaxToman: int64(env.Int("AUTO_REFUND_MAX_TOMAN", 100_000)),
-		ReconcileHourUTC:   env.Int("RECONCILE_HOUR_UTC", 23),
+		DispatchInterval: env.Duration("DISPATCH_INTERVAL", 2*time.Second),
+		ReconcileHourUTC: env.Int("RECONCILE_HOUR_UTC", 23),
 
 		UserDailyOrders:      env.Int("RISK_USER_DAILY_ORDERS", 10),
-		UserDailyAmountIRR:   int64(env.Int("RISK_USER_DAILY_AMOUNT_IRR", 50_000_000)),
 		RecipientDailyOrders: env.Int("RISK_RECIPIENT_DAILY_ORDERS", 5),
 		RecipientDailyUsers:  env.Int("RISK_RECIPIENT_DAILY_USERS", 3),
 		BurstOrders:          env.Int("RISK_BURST_ORDERS", 3),
@@ -103,16 +107,23 @@ func Load() (Config, error) {
 		JWTIssuer:   env.String("JWT_ISSUER", "platform-identity"),
 		JWTAudience: env.String("JWT_AUDIENCE", "platform"),
 	}
+	c.PayCurrency = env.String("PAY_CURRENCY", money.IRR)
+	// Iran keeps its existing variables; any other currency must set the limits explicitly.
+	c.AutoRefundMax = amountEnv("AUTO_REFUND_MAX", c.PayCurrency, "AUTO_REFUND_MAX_TOMAN", 100_000, 10)
+	c.UserDailyAmount = amountEnv("RISK_USER_DAILY_AMOUNT", c.PayCurrency, "RISK_USER_DAILY_AMOUNT_IRR", 50_000_000, 1)
 	var errs []error
+	if _, err := money.Exponent(c.PayCurrency); err != nil {
+		errs = append(errs, fmt.Errorf("PAY_CURRENCY: %w", err))
+	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
 	}
-	if c.UserDailyOrders < 1 || c.UserDailyAmountIRR < 1 || c.RecipientDailyOrders < 1 || c.RecipientDailyUsers < 1 ||
+	if c.UserDailyOrders < 1 || c.UserDailyAmount < 1 || c.RecipientDailyOrders < 1 || c.RecipientDailyUsers < 1 ||
 		c.BurstOrders < 1 || c.BurstWindow < time.Minute {
-		errs = append(errs, errors.New("RISK_* limits must be positive (burst window >= 1m)"))
+		errs = append(errs, errors.New("RISK_* limits must be positive (burst window >= 1m); RISK_USER_DAILY_AMOUNT is required outside IRR"))
 	}
-	if c.AutoRefundMaxToman < 0 || c.AutoRefundMaxToman > 1_000_000_000 {
-		errs = append(errs, errors.New("AUTO_REFUND_MAX_TOMAN must be 0..1e9"))
+	if c.AutoRefundMax < 0 || c.AutoRefundMax > 10_000_000_000 {
+		errs = append(errs, errors.New("AUTO_REFUND_MAX must be 0..1e10 (minor units); required outside IRR"))
 	}
 	if c.ReconcileHourUTC < 0 || c.ReconcileHourUTC > 23 {
 		errs = append(errs, errors.New("RECONCILE_HOUR_UTC must be 0..23"))
@@ -135,5 +146,19 @@ func (c Config) ClientSecret() (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-// AutoRefundMaxIRR is the automatic-refund ceiling in rial (1 toman = 10 rial).
-func (c Config) AutoRefundMaxIRR() int64 { return c.AutoRefundMaxToman * 10 }
+// amountEnv reads an amount in the smallest unit of cur from key. When key is
+// unset and cur is IRR, it falls back to the older Iran variable irrKey
+// (irrDef, times mul to reach rial). Otherwise it returns -1, which fails validation.
+func amountEnv(key, cur, irrKey string, irrDef, mul int64) int64 {
+	if v, ok := os.LookupEnv(key); ok {
+		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		if err != nil {
+			return -1
+		}
+		return n
+	}
+	if cur == money.IRR {
+		return int64(env.Int(irrKey, int(irrDef))) * mul
+	}
+	return -1
+}

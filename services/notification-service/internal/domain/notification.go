@@ -6,7 +6,6 @@ package domain
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -260,36 +259,36 @@ func Vars(n Notification, o Order, lang, supportPhone string) (map[string]string
 	if n.Amount != nil {
 		amount = *n.Amount
 	}
-	toman, err := Toman(amount)
+	shown, err := Amount(amount)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]string{
 		"order_no":      o.OrderNo,
 		"order_ref":     OrderRef(o.OrderNo),
-		"amount":        toman,
+		"amount":        shown,
 		"msisdn":        mask.Phone(o.RecipientMSISDN),
 		"product":       o.Product.For(lang),
 		"support_phone": supportPhone,
 	}, nil
 }
 
-// Toman formats an IRR amount in toman with thousands separators:
-// 12_500_000 IRR -> "1,250,000". Anything that is not whole toman is refused
-// rather than rounded: an SMS never shows a different amount than was paid.
-func Toman(m money.Money) (string, error) {
-	if m.Currency != "IRR" || m.Amount < 0 || m.Amount%10 != 0 {
-		return "", fmt.Errorf("%w: amount %d %s is not whole toman", ErrRender, m.Amount, m.Currency)
+// TemplateCurrency is the currency the message texts name ("toman").
+// shortcut: texts are toman-only, so any other currency is refused; stage B2 makes texts per deployment.
+const TemplateCurrency = money.IRR
+
+// Amount shows m in display units (toman for IRR). An amount in another
+// currency than the texts name, or not whole toman, is refused rather than
+// rounded: an SMS never shows a different amount than was paid.
+func Amount(m money.Money) (string, error) {
+	if m.Currency != TemplateCurrency {
+		return "", fmt.Errorf("%w: amount in %s, texts are in %s", ErrRender, m.Currency, TemplateCurrency)
 	}
-	s := strconv.FormatInt(m.Amount/10, 10)
-	var b strings.Builder
-	for i, c := range s {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			b.WriteByte(',')
-		}
-		b.WriteRune(c)
+	s, err := money.Format(m)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrRender, err)
 	}
-	return b.String(), nil
+	return s, nil
 }
 
 // Render fills {placeholders}. A placeholder without a value, or an empty

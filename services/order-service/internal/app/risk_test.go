@@ -44,6 +44,19 @@ func TestJudge(t *testing.T) {
 			t.Errorf("%s: details.max = %v, want %d (the cap in force, toman for amounts)", tc.name, apperr.From(err).Details["max"], tc.max)
 		}
 	}
+	// The amount cap is in the configured currency; an order in another currency
+	// is refused instead of skipping the cap (the old IRR-only check skipped it).
+	if err := l.Judge(RiskStats{}, money.Money{Amount: 1, Currency: "EUR"}); apperr.From(err).Code != CodeOrderRefused {
+		t.Errorf("EUR order under IRR limits: %v", err)
+	}
+	eur := RiskLimits{Currency: "EUR", UserDailyAmount: 50_000} // 500 euro
+	if err := eur.Judge(RiskStats{UserAmount: 49_900}, money.Money{Amount: 100, Currency: "EUR"}); err != nil {
+		t.Errorf("EUR exactly at the cap: %v", err)
+	}
+	err := eur.Judge(RiskStats{UserAmount: 49_900}, money.Money{Amount: 101, Currency: "EUR"})
+	if apperr.From(err).Code != CodeDailyLimit || apperr.From(err).Details["max"] != int64(500) {
+		t.Errorf("EUR one cent over the cap: %v (details %v), want max 500 euro", err, apperr.From(err).Details)
+	}
 	// Zero limits fall back to the defaults, never to "unlimited".
 	if (RiskLimits{}).Judge(RiskStats{UserOrders: 10}, irr(1)) == nil {
 		t.Fatal("zero-value limits must not disable the caps")

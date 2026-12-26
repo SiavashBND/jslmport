@@ -404,15 +404,16 @@ func (s *Service) applyRefundPolicy(ctx context.Context, id uuid.UUID, why strin
 	}
 	sys := Admin{ID: SystemActor, Via: Producer}
 	limit := s.AutoRefundMax
-	if limit > 0 && o.PayAmount.Currency == "IRR" && o.PayAmount.Amount <= limit {
+	cur := s.Risk.withDefaults().Currency // the one pay currency; limit is in its smallest unit
+	if limit > 0 && o.PayAmount.Currency == cur && o.PayAmount.Amount <= limit {
 		refundDecisions.WithLabelValues("automatic").Inc()
-		reason := fmt.Sprintf("%s; automatic refund (amount %d IRR within the limit of %d IRR)", why, o.PayAmount.Amount, limit)
+		reason := fmt.Sprintf("%s; automatic refund (amount %d %s within the limit of %d %s)", why, o.PayAmount.Amount, cur, limit, cur)
 		_, err := s.transitionFull(ctx, id, domain.Change{To: domain.StatusRefundPending, Actor: domain.ActorSystem,
 			ActorID: SystemActor, Reason: reason}, nil, s.refundEvent(ctx, reason, domain.ActorSystem),
 			func(before, after domain.Order) SaveExtras {
 				return SaveExtras{Audit: s.audit(ctx, sys, "refund.automatic", "order", id.String(), reason,
 					map[string]any{"status": before.Status, "amount": before.PayAmount},
-					map[string]any{"status": after.Status, "limit_irr": limit})}
+					map[string]any{"status": after.Status, "limit": limit, "limit_currency": cur})}
 			})
 		return err
 	}

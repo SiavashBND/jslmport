@@ -48,7 +48,7 @@ def money(m):
     amount, cur = m.get("amount", 0), m.get("currency", "")
     if cur == "IRR":
         return f"{amount // 10:,} تومان"
-    if cur in ("AFN", "USD"):
+    if cur in ("AFN", "USD", "EUR"):
         return f"{amount / 100:,.2f} {cur}"
     return f"{amount:,} {cur}"
 

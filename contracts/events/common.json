@@ -17,7 +17,8 @@
       "enum": [
         "IRR",
         "AFN",
-        "USD"
+        "USD",
+        "EUR"
       ]
     },
     "money": {

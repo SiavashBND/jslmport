@@ -85,7 +85,7 @@ components:
         currency: { $ref: '#/components/schemas/Currency' }
     Currency:
       type: string
-      enum: [IRR, AFN, USD]
+      enum: [IRR, AFN, USD, EUR]
     UUID:
       type: string
       format: uuid

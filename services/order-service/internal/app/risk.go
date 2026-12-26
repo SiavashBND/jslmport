@@ -46,8 +46,11 @@ const (
 
 // RiskLimits are rolling 24-hour caps plus a short-window velocity rule.
 type RiskLimits struct {
+	// Currency orders are paid in; UserDailyAmount is in its smallest unit.
+	// An order in any other currency is refused, so the amount cap can never be skipped.
+	Currency             string
 	UserDailyOrders      int   // orders per user per 24h
-	UserDailyAmount      int64 // IRR per user per 24h (all orders, paid or not)
+	UserDailyAmount      int64 // per user per 24h (all orders, paid or not)
 	RecipientDailyOrders int   // orders per recipient number per 24h
 	// RecipientDailyUsers: distinct accounts topping up one number in 24h.
 	// More than this is the "many accounts, one target" pattern.
@@ -59,6 +62,7 @@ type RiskLimits struct {
 // DefaultRiskLimits are the sample values until the business sets them.
 func DefaultRiskLimits() RiskLimits {
 	return RiskLimits{
+		Currency:        money.IRR,
 		UserDailyOrders: 10, UserDailyAmount: 50_000_000, // 5,000,000 toman
 		RecipientDailyOrders: 5, RecipientDailyUsers: 3,
 		BurstOrders: 3, BurstWindow: 5 * time.Minute,
@@ -67,6 +71,9 @@ func DefaultRiskLimits() RiskLimits {
 
 func (l RiskLimits) withDefaults() RiskLimits {
 	d := DefaultRiskLimits()
+	if l.Currency == "" {
+		l.Currency = d.Currency
+	}
 	if l.UserDailyOrders <= 0 {
 		l.UserDailyOrders = d.UserDailyOrders
 	}
@@ -140,7 +147,7 @@ func refused(rule string, details map[string]any) *riskError {
 }
 
 // dailyLimit refuses with the cap that was hit. details.max is the configured
-// cap (orders, or toman for user_amount) so the app's text shows the number
+// cap (orders, or display units for user_amount: toman, euro) so the app's text shows the number
 // in force without a text change when the cap is changed.
 func dailyLimit(rule, limit string, maxValue int64, details map[string]any) *riskError {
 	return &riskError{rule: rule, details: details,
@@ -148,7 +155,7 @@ func dailyLimit(rule, limit string, maxValue int64, details map[string]any) *ris
 			WithDetails(map[string]any{"limit": limit, "max": maxValue})}
 }
 
-// Judge applies the limits to stats for an order of amount (IRR).
+// Judge applies the limits to stats for an order of amount (in l.Currency).
 func (l RiskLimits) Judge(st RiskStats, amount money.Money) error {
 	l = l.withDefaults()
 	switch {
@@ -160,8 +167,11 @@ func (l RiskLimits) Judge(st RiskStats, amount money.Money) error {
 		return refused("recipient_many_accounts", map[string]any{"other_users": st.RecipientUsers})
 	case st.UserOrders >= l.UserDailyOrders:
 		return dailyLimit("user_daily_orders", "user_orders", int64(l.UserDailyOrders), map[string]any{"count": st.UserOrders})
-	case amount.Currency == "IRR" && st.UserAmount+amount.Amount > l.UserDailyAmount:
-		return dailyLimit("user_daily_amount", "user_amount", l.UserDailyAmount/10, map[string]any{"total": st.UserAmount, "order": amount.Amount})
+	case amount.Currency != l.Currency:
+		return refused("currency_not_accepted", map[string]any{"currency": amount.Currency, "accepted": l.Currency})
+	case st.UserAmount+amount.Amount > l.UserDailyAmount:
+		div, _ := money.DisplayDivisor(l.Currency) // l.Currency is validated at startup
+		return dailyLimit("user_daily_amount", "user_amount", l.UserDailyAmount/max(div, 1), map[string]any{"total": st.UserAmount, "order": amount.Amount})
 	case st.RecipientOrders >= l.RecipientDailyOrders:
 		return dailyLimit("recipient_daily_orders", "recipient_orders", int64(l.RecipientDailyOrders), map[string]any{"count": st.RecipientOrders})
 	}
